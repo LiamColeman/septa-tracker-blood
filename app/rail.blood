@@ -1,5 +1,5 @@
 /// SEPTA's published timetable and track shapes, read from `data/rail.txt`.
-/// `dev/schedule.blood` makes that file from the schedule SEPTA releases every few months.
+/// `app/schedule.blood` makes that file from the schedule SEPTA releases every few weeks.
 namespace septa
 
 /// A station, placed on the map. One unit is a degree of latitude; `y` grows southward.
@@ -23,6 +23,8 @@ pub struct Except { pub service: u64, pub date: i64, pub runs: bool }
 pub struct Run { pub line: u64, pub service: u64, pub train: str, pub way: u64, pub stops: Vec<u64>, pub mins: Vec<u64> }
 
 pub struct Rail {
+    /// SEPTA's release number, such as 202612200.
+    pub version: u64 = 0
     pub from: i64 = 0
     pub to: i64 = 0
     pub places: Vec<Place> = []
@@ -49,7 +51,7 @@ pub fn Rail.read(text: str) -> Rail {
         let c = row.split("|")
         let n = c.len()
         if n < 4u64 { continue }
-        if c[0] == "v" { r.from = int(c[1]); r.to = int(c[2]) }
+        if c[0] == "v" { r.from = int(c[1]); r.to = int(c[2]); r.version = version_of(c[3]) }
         if c[0] == "s" && n == 5u64 {
             place.insert(c[1].clone(), r.places.len())
             r.places.push(Place { name: c[4].clone(), x: east(int(c[3])), y: south(int(c[2])) })

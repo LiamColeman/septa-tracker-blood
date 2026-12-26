@@ -11,7 +11,7 @@ A desktop tracker for SEPTA Regional Rail, written in [Blood](https://blood-lang
 - **My trips:** pin the trips you take and see the next trains, when they arrive, and how late they are.
 - **Live trains:** every train SEPTA is reporting, with a "late only" filter.
 - **Live map:** all 13 lines, with each train at its last reported position.
-- **Timetables:** any line, either direction, for today and the next six days, holidays included.
+- **Timetables:** any line, either direction, for today and the next six days, holidays included. New schedules download by themselves.
 - **Alerts:** SEPTA's notices, filtered to the lines you pick.
 - **Station boards:** the next departures from any station, with tracks.
 
@@ -74,10 +74,12 @@ On the alerts page, press a line to see only its alerts, and press more lines to
 
 Train times refresh every 30 seconds and alerts every 5 minutes. If SEPTA can't be reached, the app shows the last answer it saved, up to three hours old, and marks it `OFFLINE`.
 
+Once a day, the app also checks for a new SEPTA schedule. If there's one, it downloads it (about 26 MB) and switches on the day it takes effect. If the download fails, it keeps the timetable it has and tries again in an hour. The bottom of the timetables page shows how long the current one is good for.
+
 ## Beta notes
 
 - Timetables show planned times. For delays, look at the train or your trip.
-- The bundled timetable covers December 20, 2026 to February 20, 2027. See [updating the timetable](#updating-the-timetable).
+- Timetables only update while the app is open. If SEPTA changes how it publishes schedules, the app keeps the timetable it has, and may need a new version.
 - "Today" and the countdowns follow your computer's clock, so they're only right in Eastern time.
 - Long alerts are cut short, with a pointer to septa.org.
 - Your alert picks reset when you close the app.
@@ -88,7 +90,7 @@ Found a problem? [Open an issue](https://github.com/LiamColeman/septa-tracker-bl
 
 ## Your data
 
-Pinned trips and SEPTA's last answers are saved on your computer, in `%APPDATA%\septa-blood` on Windows or `~/.septa-blood` elsewhere. There's no account and no tracking. The app only contacts SEPTA, and those requests include the stations and trains you look up.
+Pinned trips, SEPTA's last answers and downloaded timetables are saved on your computer, in `%APPDATA%\septa-blood` on Windows or `~/.septa-blood` elsewhere. There's no account and no tracking. The app contacts SEPTA, and those requests include the stations and trains you look up. It also contacts GitHub, where SEPTA publishes its schedules.
 
 ## Working on it
 
@@ -109,16 +111,21 @@ Screenshots use the sample answers in `dev/fixtures`, so they work without a con
 | `app/times.blood` | The timetables page |
 | `app/feed.blood` | SEPTA's feeds and time formats |
 | `app/net.blood` | Fetching, saved answers and pins |
-| `app/rail.blood` | Reads the tracks and timetables in `data/rail.txt` |
+| `app/rail.blood` | Reads tracks and timetables |
+| `app/update.blood` | Finds, downloads and switches to new schedules |
+| `app/schedule.blood` | Converts SEPTA's schedule files |
+| `app/zip.blood` | Unpacks SEPTA's downloads |
 | `app/stations.blood` | Station names |
 | `theme/theme.blood` | Colors, type and controls |
-| `dev/schedule.blood` | Makes `data/rail.txt` |
+| `dev/schedule.blood` | Makes `data/rail.txt` by hand |
 
-Two settings help with testing: `SEPTA_API` points the app at another server, and `SEPTA_DATA` changes where it saves things.
+Three settings help with testing: `SEPTA_API` points the app at another server, `SEPTA_RELEASES` does the same for schedule checks, and `SEPTA_DATA` changes where it saves things.
 
 The app fetches with your system's `curl`, because Blood's own secure connections are still pre-alpha.
 
-### Updating the timetable
+### Updating the bundled timetable
+
+The app updates itself, but it starts from the copy in `data/rail.txt`. To refresh that copy:
 
 1. Download `gtfs_public.zip` from [SEPTA's releases](https://github.com/septadev/GTFS/releases) and unpack it.
 2. Unpack the `google_rail.zip` inside it.

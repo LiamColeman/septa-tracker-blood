@@ -10,6 +10,15 @@ priv fn say_day(day: i64, ahead: i64) -> str {
     "${DAYS[weekday(day)]} ${ymd(day) % 100}"
 }
 
+const MONTHS: [str; 12] = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
+
+/// "feb 20" from 20270220.
+pub fn say_date(date: i64) -> str {
+    let m = date / 100 % 100
+    if m < 1 || m > 12 { return "" }
+    "${MONTHS[(m - 1).to_u64()]} ${date % 100}"
+}
+
 priv fn times(mut v: ui.View<Msg>, s: Model, t: theme.Type) {
     title(mut v, s, t, "timetables", "")
     if s.line >= s.rail.lines.len() { note(mut v, t, "none", "data/rail.txt is missing, so there are no timetables."); return }
@@ -32,7 +41,7 @@ priv fn times(mut v: ui.View<Msg>, s: Model, t: theme.Type) {
         for n in 0..7u64 { theme.chip(mut v, t, "d${n}", say_day(s.today + n.to_i64(), n.to_i64()), n.to_i64() == s.ahead, .Day(n.to_i64())) }
     }
     let day = s.today + s.ahead
-    if ymd(day) < s.rail.from || ymd(day) > s.rail.to { note(mut v, t, "old", "this timetable doesn't cover that day. the readme says how to get a new one."); return }
+    if ymd(day) < s.rail.from || ymd(day) > s.rail.to { note(mut v, t, "old", "there's no timetable for that day yet. the app checks septa for new ones once a day."); return }
     let runs = s.rail.day(s.line, s.way, day)
     if runs.len() == 0u64 { note(mut v, t, "none", "no trains on this line that day."); return }
     let fits = ((wide - 214.0) / COLUMN).to_u64()
@@ -84,5 +93,5 @@ priv fn times(mut v: ui.View<Msg>, s: Model, t: theme.Type) {
             }
         }
     }
-    note(mut v, t, "plan", "planned times. for delays, open the train or your trip.")
+    note(mut v, t, "plan", "planned times, good through ${say_date(s.rail.to)}. for delays, open the train or your trip.")
 }

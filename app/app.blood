@@ -34,6 +34,8 @@ pub struct Model {
     pub today: i64 = 0
     pub day_mins: u64 = 0
     pub rail: Rail = Rail {}
+    /// Timetables for other dates.
+    pub spare: Vec<Rail> = []
     /// The middle of the map, and how close it is.
     pub cx: f32 = 0.415
     pub cy: f32 = 0.35
@@ -170,7 +172,7 @@ pub fn update(mut s: Model, move msg: Msg) {
         }
         .Line(i) => { s.line = i; s.slide = .None }
         .Way(i) => { s.way = i; s.slide = .None }
-        .Day(n) => { s.ahead = n; s.slide = .None }
+        .Day(n) => { s.ahead = n; s.slide = .None; settle(mut s) }
         .Slide(i) => s.slide = .Some(i)
         .Only(line) => {
             let at: Option<u64> = .None
@@ -295,7 +297,7 @@ priv fn fetcher(base: str, dir: str, asks: std.sync.Channel<Ask>, replies: std.s
     }
 }
 
-priv fn window_loop(mut s: Model, dir: str, asks: std.sync.Channel<Ask>, replies: std.sync.Channel<Reply>) -> u8 needs { ui.WindowHost, std.os.Libc, std.sys.Clock, std.sys.Fs } {
+priv fn window_loop(mut s: Model, dir: str, asks: std.sync.Channel<Ask>, replies: std.sync.Channel<Reply>, rails: std.sync.Channel<Rail>) -> u8 needs { ui.WindowHost, std.os.Libc, std.sys.Clock, std.sys.Fs } {
     let sh = ui.Window.open(1040.0, 700.0, "septa", .Dark, .Standard {})
     if !sh.is_open() { return 2u8 }
     defer sh.close()
@@ -309,6 +311,8 @@ priv fn window_loop(mut s: Model, dir: str, asks: std.sync.Channel<Ask>, replies
         let fresh = s.now != shown
         shown = s.now
         while replies.try_recv() is .Ok(r) { land(mut s, r); fresh = true }
+        while rails.try_recv() is .Ok(r) { s.spare.push(move r); fresh = true }
+        if fresh { settle(mut s) }
         for ask in move due(mut s) { let _ = asks.try_send(move ask); fresh = true }
         if s.dirty {
             s.dirty = false
@@ -329,7 +333,13 @@ pub fn main() -> u8 {
     provide { ui.WindowHost, std.os.Libc, std.sys.Host, std.tasks.PoolTasks } {
         let dir = data_dir()
         let base = api_base()
-        let s = Model { rail: load_rail() }
+        let s = Model { spare: load_rails(dir) }
+        let held: u64 = 0
+        for r in s.spare { if r.version > held { held = r.version } }
+        tick(mut s)
+        settle(mut s)
+        tidy(dir, s.rail.version)
+        let releases = releases_url()
         for i in 0..s.rail.lines.len() { if s.rail.lines[i].code == "LAN" { s.line = i } }
         if !dir.is_empty() {
             try { std.sys.Fs.make_dir_all(dir)? } catch { std.sys.IoError { .. } => () }
@@ -338,17 +348,24 @@ pub fn main() -> u8 {
         }
         let asks = std.sync.Channel.new<Ask>(64u64)
         let replies = std.sync.Channel.new<Reply>(64u64)
+        let rails = std.sync.Channel.new<Rail>(4u64)
+        let halt = std.sync.Channel.new<u8>(1u64)
         let code: u8 = 0
         scope {
             let a = fork { fetcher(base, dir, asks, replies) }
             let b = fork { fetcher(base, dir, asks, replies) }
-            code = window_loop(mut s, dir, asks, replies)
+            let c = fork { keeper(releases, dir, held, halt, rails) }
+            code = window_loop(mut s, dir, asks, replies, rails)
             std.sync.Channel.close(asks)
+            std.sync.Channel.close(halt)
             std.tasks.Task.join_ok(move a)
             std.tasks.Task.join_ok(move b)
+            std.tasks.Task.join_ok(move c)
         }
         std.sync.Channel.release(move asks)
         std.sync.Channel.release(move replies)
+        std.sync.Channel.release(move rails)
+        std.sync.Channel.release(move halt)
         code
     }
 }

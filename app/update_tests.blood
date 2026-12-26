@@ -1,0 +1,102 @@
+namespace septa
+
+// packed.txt and plain.txt, each "all aboard " twelve times over.
+priv const TINY: str = "504b03041400000008003d029a5dbf0786f310000000840000000a0000007061636b65642e7478744bccc951484cca4f2c4a51481c282600504b03041400000000003d029a5dbf0786f3840000008400000009000000706c61696e2e747874616c6c2061626f61726420616c6c2061626f61726420616c6c2061626f61726420616c6c2061626f61726420616c6c2061626f61726420616c6c2061626f61726420616c6c2061626f61726420616c6c2061626f61726420616c6c2061626f61726420616c6c2061626f61726420616c6c2061626f61726420616c6c2061626f61726420504b010214001400000008003d029a5dbf0786f310000000840000000a00000000000000000000000000000000007061636b65642e747874504b010214001400000000003d029a5dbf0786f38400000084000000090000000000000000000000000038000000706c61696e2e747874504b050600000000020002006f000000e30000000000"
+
+priv fn tiny() -> Vec<u8> { std.enc.hex_decode_vec(TINY) catch { _ => [] } }
+
+test "unzips packed and plain files" {
+    let want: str = ""
+    for _ in 0..12u64 { want.push("all aboard ") }
+    for name in ["packed.txt", "plain.txt"] {
+        let got = unzip(tiny(), name) ?? []
+        assert (std.bytes.to_str(got) ?? "") == want
+    }
+}
+
+test "a damaged or cut-off zip gives nothing, and never crashes" {
+    let whole = tiny()
+    assert unzip(whole, "missing.txt") is .None
+    assert unzip([], "plain.txt") is .None
+    for n in 0..whole.len() { assert unzip(whole[0u64..n], "plain.txt") is .None }
+    // Whatever single byte goes bad, we get the right words or none.
+    for i in 0..whole.len() {
+        let bad = whole.clone()
+        bad[i] = 255u8 - bad[i]
+        for name in ["packed.txt", "plain.txt"] {
+            if unzip(bad, name) is .Some(got) { assert got.len() == 132u64 }
+        }
+    }
+    assert open_release(whole) is .None
+}
+
+test "reads a release, and refuses odd ones" {
+    let good = "{\"tag_name\":\"v202612200\",\"id\":5,\"assets\":[{\"name\":\"gtfs_public.zip\",\"size\":25985894,\"digest\":\"sha256:c02e\",\"browser_download_url\":\"https://x/y.zip\"}]}"
+    let .Some(r) = read_release(good) else { assert false; return }
+    assert r.version == 202612200u64
+    assert r.size == 25985894u64
+    assert r.sum == "c02e"
+    assert r.url == "https://x/y.zip"
+    assert read_release("") is .None
+    assert read_release("<html>") is .None
+    assert read_release("{\"message\":\"rate limited\"}") is .None
+    assert read_release(good.replace("v202612200", "spring")) is .None
+    assert read_release(good.replace("gtfs_public.zip", "notes.txt")) is .None
+    assert read_release(good.replace("25985894", "900000000")) is .None
+}
+
+test "files with missing columns don't convert" {
+    let files: Map<str, str> = Map.new()
+    assert convert(files) is .None
+    files.insert("feed_info", "feed_version\nv202612200\n")
+    assert convert(files) is .None
+}
+
+priv fn plan(version: u64, from: i64, to: i64, codes: Vec<str>) -> Rail {
+    let r = Rail { version, from, to }
+    for c in codes { r.lines.push(Line { code: c.clone(), name: c.clone(), ways: ["a", "b"] }) }
+    r
+}
+
+test "a schedule posted early waits for its first day" {
+    // 20812 is 25 December 2026.
+    let s = Model { today: 20812, rail: plan(202612200u64, 20261220, 20270220, ["AIR", "LAN"]), line: 1u64, slide: .Some(3u64) }
+    s.spare.push(plan(202612270u64, 20261227, 20270301, ["LAN", "AIR"]))
+    settle(mut s)
+    assert s.rail.version == 202612200u64
+    assert s.slide is .Some(_)
+    // Looking ahead to the 27th shows the new one, on the same line.
+    s.ahead = 2
+    settle(mut s)
+    assert s.rail.version == 202612270u64
+    assert s.line == 0u64
+    assert s.slide is .None
+    // Back to today, back to the old one.
+    s.ahead = 0
+    settle(mut s)
+    assert s.rail.version == 202612200u64
+    assert s.line == 1u64
+    // Then the day comes.
+    s.today = 20814
+    settle(mut s)
+    assert s.rail.version == 202612270u64
+    assert s.spare.len() == 1u64
+}
+
+test "a corrected schedule wins, and a missing one is replaced" {
+    let s = Model { today: 20812, rail: plan(202612200u64, 20261220, 20270220, ["LAN"]) }
+    s.spare.push(plan(202612201u64, 20261220, 20270220, ["LAN"]))
+    s.spare.push(Rail {})
+    settle(mut s)
+    assert s.rail.version == 202612201u64
+    let empty = Model { today: 20812 }
+    empty.spare.push(plan(202612200u64, 20261220, 20270220, ["AIR", "LAN"]))
+    settle(mut empty)
+    assert empty.rail.version == 202612200u64
+    assert empty.line == 1u64
+}
+
+test "an empty or thin timetable isn't trusted" {
+    assert !(Rail {}).sound()
+    assert !plan(202612200u64, 20261220, 20270220, ["LAN"]).sound()
+}

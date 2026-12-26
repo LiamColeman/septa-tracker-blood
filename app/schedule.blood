@@ -1,0 +1,249 @@
+/// Turns SEPTA's schedule release (the files in google_rail.zip) into the text `Rail.read` wants.
+namespace septa
+
+/// The files it needs, without `.txt`.
+pub const PARTS: [str; 10] = ["feed_info", "stops", "trips", "shapes", "directions", "routes", "route_stops", "calendar", "calendar_dates", "stop_times"]
+
+/// `unknown` counts stations the live feeds have no name for.
+pub struct Made { pub text: str, pub notes: Vec<str>, pub unknown: u64 }
+
+priv struct Table { head: Vec<str>, rows: Vec<Vec<str>> }
+
+/// Splits one CSV row, minding quotes.
+priv fn cells(row: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let cell = std.bytes.Bytes.new()
+    let quoted = false
+    for i in 0..row.len() {
+        let b = row.byte(i)
+        if b == 34u8 { quoted = !quoted; continue }
+        if b == 44u8 && !quoted { out.push(cell.to_str() ?? ""); cell.clear(); continue }
+        if b != 13u8 { cell.push_byte(b) }
+    }
+    out.push(cell.to_str() ?? "")
+    out
+}
+
+priv fn table(files: Map<str, str>, name: str) -> Table {
+    let t = Table { head: [], rows: [] }
+    let text: str = (files.lookup_str(name) ?? "").clone()
+    for row in text.lines() {
+        if row.trim().is_empty() { continue }
+        if t.head.len() == 0u64 { t.head = cells(row); continue }
+        let cut = cells(row)
+        // A short row reads as blanks.
+        while cut.len() < t.head.len() { cut.push("") }
+        t.rows.push(move cut)
+    }
+    t
+}
+
+priv fn Table.has(t: Table, names: Vec<str>) -> bool {
+    for n in names { if !t.head.contains(n) { return false } }
+    t.rows.len() > 0u64
+}
+
+priv fn Table.col(t: Table, name: str) -> u64 {
+    for i in 0..t.head.len() { if t.head[i] == name { return i } }
+    0u64
+}
+
+/// The schedule's station name, spelled the way SEPTA's live feeds want it.
+priv fn station(name: str) -> str {
+    match name {
+        "Gray 30th St Station" => "30th Street Station"
+        "9th St Lansdale" => "9th St"
+        "Airport Terminals C & D" => "Airport Terminal C-D"
+        "Airport Terminals E & F" => "Airport Terminal E-F"
+        "Richard Allen Ln" => "Allen Lane"
+        "Churchman's Crossing" => "Churchmans Crossing"
+        "Chelten Av" => "Chelten Avenue"
+        "Chester Transit Center" => "Chester TC"
+        "Claymont Transit Center" => "Claymont"
+        "Delaware Valley University" => "Delaware Valley College"
+        "Elwyn" => "Elwyn Station"
+        "Eastwick" => "Eastwick Station"
+        "Fernwood-Yeadon" => "Fernwood"
+        "Fern Rock Transit Center" => "Fern Rock TC"
+        "Fort Washington" => "Ft Washington"
+        "Highland Av" => "Highland Ave"
+        "Holmesburg Junction" => "Holmesburg Jct"
+        "Mount Airy" => "Mt Airy"
+        "North Broad" => "North Broad St"
+        "Newark DE" => "Newark"
+        "North Philadelphia Amtrak" | "North Philadelphia Septa" => "North Philadelphia"
+        "Norristown Elm Street" => "Elm St"
+        "Norristown Transit Center" => "Norristown TC"
+        "Queen Ln" => "Queen Lane"
+        "Trenton Transit Center" => "Trenton"
+        "Temple University" => "Temple U"
+        "Washington Ln" => "Washington Lane"
+        "Wynnefield Av" => "Wynnefield Avenue"
+        "Wayne Junction" => "Wayne Jct"
+        _ => name.clone()
+    }
+}
+
+priv fn micro(s: str) -> i64 {
+    let f = std.num.parse_f64(s) ?? 0.0f64
+    if f < 0.0f64 { (f * 1000000.0f64 - 0.5f64).to_i64() } else { (f * 1000000.0f64 + 0.5f64).to_i64() }
+}
+
+priv fn minute(s: str) -> u64 {
+    let p = s.split(":")
+    if p.len() < 2u64 { return 0u64 }
+    (std.num.parse_u64(p[0].trim()) ?? 0u64) * 60u64 + (std.num.parse_u64(p[1]) ?? 0u64)
+}
+
+@derive(Copy)
+priv struct Dot { seq: u64, lat: i64, lon: i64 }
+
+/// Square of the distance from `p` to the line `a`..`b`, in microdegrees of latitude.
+priv fn off(p: Dot, a: Dot, b: Dot) -> f64 {
+    let k = 0.766f64
+    let ax = a.lon.to_f64() * k
+    let ay = a.lat.to_f64()
+    let bx = b.lon.to_f64() * k - ax
+    let by = b.lat.to_f64() - ay
+    let px = p.lon.to_f64() * k - ax
+    let py = p.lat.to_f64() - ay
+    let len = bx * bx + by * by
+    let t = if len > 0.0f64 { (px * bx + py * by) / len } else { 0.0f64 }
+    if t < 0.0f64 { t = 0.0f64 }
+    if t > 1.0f64 { t = 1.0f64 }
+    let dx = px - bx * t
+    let dy = py - by * t
+    dx * dx + dy * dy
+}
+
+/// Drops points that sit within about 20 metres of the line through their neighbours.
+priv fn thin(dots: Vec<Dot>) -> Vec<Dot> {
+    let n = dots.len()
+    if n < 3u64 { return dots.clone() }
+    let keep: Vec<bool> = []
+    for i in 0..n { keep.push(i == 0u64 || i == n - 1u64) }
+    let todo: Vec<(u64, u64)> = [(0u64, n - 1u64)]
+    while todo.len() > 0u64 {
+        let (a, b) = todo[todo.len() - 1u64]
+        let _ = try todo.pop()
+        let far = 0.0f64
+        let at = a
+        for i in a + 1u64..b {
+            let d = off(dots[i], dots[a], dots[b])
+            if d > far { far = d; at = i }
+        }
+        if far > 180.0f64 * 180.0f64 { keep[at] = true; todo.push((a, at)); todo.push((at, b)) }
+    }
+    let out: Vec<Dot> = []
+    for i in 0..n { if keep[i] { out.push(dots[i]) } }
+    out
+}
+
+@derive(Copy)
+priv struct Hop { trip: u64, seq: u64, stop: u64, min: u64 }
+
+/// `None` when a file or a column we count on is missing.
+pub fn convert(files: Map<str, str>) -> Option<Made> {
+    let out: str = ""
+    let notes: Vec<str> = []
+    let bad: u64 = 0
+    let info = table(files, "feed_info")
+    if info.rows.len() == 0u64 { return .None }
+    out.push("v|${info.rows[0][info.col("feed_start_date")]}|${info.rows[0][info.col("feed_end_date")]}|${info.rows[0][info.col("feed_version")]}\n")
+
+    if !info.has(["feed_start_date", "feed_end_date", "feed_version"]) { return .None }
+
+    let stops = table(files, "stops")
+    if !stops.has(["stop_id", "stop_name", "stop_lat", "stop_lon"]) { return .None }
+    for r in stops.rows {
+        let name = station(r[stops.col("stop_name")])
+        let known = false
+        for i in 0..septa.STATIONS.len() { if septa.STATIONS[i] == name { known = true } }
+        if !known { bad += 1u64; notes.push("the live feeds don't know the station ${name}") }
+        out.push("s|${r[stops.col("stop_id")]}|${micro(r[stops.col("stop_lat")])}|${micro(r[stops.col("stop_lon")])}|${name}\n")
+    }
+
+    let trips = table(files, "trips")
+    if !trips.has(["route_id", "service_id", "trip_id", "trip_short_name", "direction_id", "shape_id"]) { return .None }
+    let (t_route, t_service, t_id) = (trips.col("route_id"), trips.col("service_id"), trips.col("trip_id"))
+    let (t_name, t_way, t_shape) = (trips.col("trip_short_name"), trips.col("direction_id"), trips.col("shape_id"))
+    let shapes = table(files, "shapes")
+    if !shapes.has(["shape_id", "shape_pt_lat", "shape_pt_lon", "shape_pt_sequence"]) { return .None }
+    let (h_id, h_lat, h_lon, h_seq) = (shapes.col("shape_id"), shapes.col("shape_pt_lat"), shapes.col("shape_pt_lon"), shapes.col("shape_pt_sequence"))
+    let ways = table(files, "directions")
+    let routes = table(files, "routes")
+    let order = table(files, "route_stops")
+    if !ways.has(["route_id", "direction_id", "direction_destination"]) || !routes.has(["route_id", "route_long_name"]) || !order.has(["route_id", "direction_id", "stop_id"]) { return .None }
+    for r in routes.rows {
+        let id: str = r[routes.col("route_id")].clone()
+        let heads: Vec<str> = ["", ""]
+        for w in ways.rows {
+            if w[ways.col("route_id")] != id { continue }
+            let side: u64 = if w[ways.col("direction_id")] == "1" { 1u64 } else { 0u64 }
+            heads[side] = w[ways.col("direction_destination")].replace(" Philadelphia", "").clone()
+        }
+        let full = r[routes.col("route_long_name")].replace(" Line", "")
+        out.push("l|${id}|${full}|${heads[0]}|${heads[1]}\n")
+        // The shape most of the line's trains follow.
+        let uses: Map<str, u64> = Map.new()
+        for t in trips.rows { if t[t_route] == id { uses.insert(t[t_shape].clone(), (uses.lookup_str(t[t_shape]) ?? 0u64) + 1u64) } }
+        let best: str = ""
+        let most: u64 = 0
+        for k in uses.keys_view() { let u = uses.lookup_str(k) ?? 0u64; if u > most { most = u; best = k.clone() } }
+        let dots: Vec<Dot> = []
+        for h in shapes.rows { if h[h_id] == best { dots.push(Dot { seq: std.num.parse_u64(h[h_seq]) ?? 0u64, lat: micro(h[h_lat]), lon: micro(h[h_lon]) }) } }
+        std.slice.sort_by(mut dots) { (a: Dot, b: Dot) -> Ordering => a.seq.cmp(b.seq) }
+        let slim = thin(dots)
+        out.push("p|${id}|${slim.len()}|")
+        for i in 0..slim.len() { if i > 0u64 { out.push(" ") }; out.push("${slim[i].lat},${slim[i].lon}") }
+        out.push("\n")
+        for way in 0..2u64 {
+            out.push("o|${id}|${way}|")
+            let first = true
+            for o in order.rows {
+                if o[order.col("route_id")] != id || o[order.col("direction_id")] != "${way}" { continue }
+                if !first { out.push(" ") }
+                first = false
+                out.push(o[order.col("stop_id")])
+            }
+            out.push("\n")
+        }
+        notes.push("${full}: ${dots.len()} track points, kept ${slim.len()}")
+    }
+
+    let cal = table(files, "calendar")
+    if !cal.has(["service_id", "monday", "sunday", "start_date", "end_date"]) { return .None }
+    for c in cal.rows {
+        let days: str = ""
+        for d in ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"] { days.push(c[cal.col(d)]) }
+        out.push("c|${c[cal.col("service_id")]}|${days}|${c[cal.col("start_date")]}|${c[cal.col("end_date")]}\n")
+    }
+    let ex = table(files, "calendar_dates")
+    for c in ex.rows { out.push("x|${c[ex.col("service_id")]}|${c[ex.col("date")]}|${c[ex.col("exception_type")]}\n") }
+
+    let at: Map<str, u64> = Map.new()
+    for i in 0..trips.rows.len() { at.insert(trips.rows[i][t_id].clone(), i) }
+    let times = table(files, "stop_times")
+    if !times.has(["trip_id", "departure_time", "stop_id", "stop_sequence"]) { return .None }
+    let (s_trip, s_time, s_stop, s_seq) = (times.col("trip_id"), times.col("departure_time"), times.col("stop_id"), times.col("stop_sequence"))
+    let hops: Vec<Hop> = []
+    for r in times.rows {
+        let trip = at.lookup_str(r[s_trip]) ?? { continue }
+        hops.push(Hop { trip, seq: std.num.parse_u64(r[s_seq]) ?? 0u64, stop: std.num.parse_u64(r[s_stop]) ?? 0u64, min: minute(r[s_time]) })
+    }
+    std.slice.sort_by(mut hops) { (a: Hop, b: Hop) -> Ordering => (a.trip * 1000u64 + a.seq).cmp(b.trip * 1000u64 + b.seq) }
+    let last: u64 = 999999
+    for h in hops {
+        if h.trip != last {
+            if last != 999999u64 { out.push("\n") }
+            last = h.trip
+            let t = trips.rows[h.trip]
+            let short = t[t_name].replace(t[t_route], "")
+            out.push("t|${t[t_route]}|${t[t_service]}|${short}|${t[t_way]}|")
+        } else { out.push(" ") }
+        out.push("${h.stop}:${h.min}")
+    }
+    out.push("\n")
+    notes.push("${trips.rows.len()} trains, ${hops.len()} stops, ${stops.rows.len()} stations, ${bad} unknown")
+    .Some(Made { text: move out, notes: move notes, unknown: bad })
+}

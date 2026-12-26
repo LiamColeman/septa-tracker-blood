@@ -1,0 +1,207 @@
+/// Keeps the timetable current: once a day, asks whether SEPTA has put out a new schedule,
+/// and if so downloads, checks, converts and saves it.
+namespace septa
+
+priv const RELEASES: str = "https://api.github.com/repos/septadev/GTFS/releases/latest"
+priv const FROM: str = "https://github.com/septadev/GTFS/releases/download/"
+priv const DAY: i64 = 86400
+priv const HOUR_NS: u64 = 3_600_000_000_000
+
+/// Where to ask. `SEPTA_RELEASES` points at a stand-in for testing.
+pub fn releases_url() -> str needs { std.sys.Env } { std.sys.Env.var("SEPTA_RELEASES") ?? RELEASES }
+
+@derive(std.Json)
+priv struct Asset { name: str = "", size: i64 = 0, digest: Option<str> = .None, browser_download_url: str = "" }
+@derive(std.Json)
+priv struct Latest { tag_name: str = "", assets: Vec<Asset> = [] }
+
+pub struct Release { pub version: u64, pub url: str, pub size: u64, pub sum: str }
+
+/// 202612200 from "v202612200". 0 for anything else.
+pub fn version_of(tag: str) -> u64 {
+    if tag.len() < 2u64 || tag.len() > 16u64 || tag.byte(0u64) != 118u8 { return 0u64 }
+    std.num.parse_u64(tag[1u64..tag.len()]) ?? 0u64
+}
+
+/// The release GitHub's answer describes.
+pub fn read_release(body: str) -> Option<Release> {
+    let got: Latest = try { std.json.decode<Latest>(body)? } catch { std.json.Bad { .. } => return .None }
+    let version = version_of(got.tag_name)
+    if version == 0u64 { return .None }
+    for a in got.assets {
+        if a.name != "gtfs_public.zip" || a.size <= 0 || a.size > 200_000_000 { continue }
+        let sum: str = a.digest.clone() ?? ""
+        return .Some(Release { version, url: a.browser_download_url.clone(), size: a.size.to_u64(), sum: sum.replace("sha256:", "") })
+    }
+    .None
+}
+
+/// Whether a timetable is whole enough to trust over the one we have.
+pub fn Rail.sound(r: Rail) -> bool {
+    if r.version == 0u64 || r.from < 20200101 || r.to < r.from { return false }
+    if r.lines.len() < 10u64 || r.places.len() < 100u64 || r.runs.len() < 300u64 || r.runs.len() >= 10000u64 { return false }
+    for i in 0..r.lines.len() {
+        if r.lines[i].xs.len() < 2u64 || r.lines[i].order[0].len() < 2u64 || r.lines[i].order[1].len() < 2u64 { return false }
+        let runs = false
+        for t in r.runs { if t.line == i { runs = true; break } }
+        if !runs { return false }
+    }
+    true
+}
+
+/// The timetable text inside a downloaded release.
+pub fn open_release(zip: [u8]) -> Option<str> {
+    let inner = unzip(zip, "google_rail.zip")?
+    let files: Map<str, str> = Map.new()
+    for i in 0..PARTS.len() {
+        let raw = unzip(inner, "${PARTS[i]}.txt")?
+        let text: str = std.bytes.to_str(raw) ?? { return .None }
+        files.insert(PARTS[i].clone(), move text)
+    }
+    let made = convert(files)?
+    .Some(made.text.clone())
+}
+
+priv fn size_of(file: str) -> u64 needs { std.sys.Fs } { try { std.sys.Fs.stat(file)?.len } catch { std.sys.IoError { .. } => 0u64 } }
+priv fn scrap(file: str) needs { std.sys.Fs } { try { std.sys.Fs.remove(file)? } catch { std.sys.IoError { .. } => () } }
+
+priv fn curl(move args: Vec<str>, secs: u64) -> Option<str> needs { std.sys.Process } {
+    let cmd = std.sys.command("curl")
+    cmd.args = ["-sS", "-f", "-L", "--connect-timeout", "8", "-m", "${secs}"]
+    for a in args { cmd.args.push(a.clone()) }
+    cmd.timeout_ns = (secs + 5u64) * 1_000_000_000u64
+    try { .Some(std.sys.Process.run(cmd)?.stdout.clone()) } catch {
+        std.sys.IoError { .. } => .None
+        std.sys.Nonzero { .. } => .None
+    }
+}
+
+/// Fetches in short turns, each picking up where the last stopped, so closing the app never
+/// waits long and a dropped connection costs little.
+priv fn download(r: Release, file: str, halt: std.sync.Channel<u8>) -> bool needs { std.sys.Process, std.sys.Fs } {
+    let had = size_of(file)
+    if had > r.size { scrap(file); had = 0u64 }
+    let stuck: u64 = 0
+    while had < r.size {
+        if std.sync.Channel.is_closed(halt) { return false }
+        let _ = curl(["-C", "-", "-o", file.clone(), r.url.clone()], 8u64)
+        let now = size_of(file)
+        if now > had { stuck = 0u64 } else { stuck += 1u64 }
+        if stuck == 3u64 { return false }
+        had = now
+    }
+    had == r.size
+}
+
+pub enum Found {
+    /// Couldn't reach SEPTA or finish. Try again in an hour.
+    Later
+    Nothing
+    /// A release this app can't use. Don't download it again.
+    Useless(u64)
+    New(Rail)
+}
+
+pub fn look(url: str, dir: str, held: u64, halt: std.sync.Channel<u8>) -> Found needs { std.sys.Process, std.sys.Fs } {
+    let body = curl([url.clone()], 15u64) ?? { return .Later }
+    let r = read_release(body) ?? { return .Later }
+    if r.version <= held { return .Nothing }
+    // The real answer may only send us to SEPTA's own releases.
+    if url == RELEASES && !r.url.starts_with(FROM) { return .Later }
+    let file = std.path.join(dir, "schedule-${r.version}.part")
+    if !download(r, file, halt) { return .Later }
+    let zip: Vec<u8> = try { std.sys.Fs.read(file)? } catch { std.sys.IoError { .. } => return .Later }
+    scrap(file)
+    if !r.sum.is_empty() && std.enc.hex_str(std.crypto.sha256(zip)) != r.sum { return .Later }
+    let text = open_release(zip) ?? { return .Useless(r.version) }
+    let rail = Rail.read(text)
+    if !rail.sound() { return .Useless(r.version) }
+    // Saved under the release's number, so the two can't disagree about what we have.
+    rail.version = r.version
+    try { std.sys.write_text(std.path.join(dir, "rail-${r.version}.txt"), text)? } catch { std.sys.IoError { .. } => return .Later }
+    .New(move rail)
+}
+
+/// Runs beside the window until `halt` closes. Remembers the last check across restarts.
+priv fn keeper(url: str, dir: str, had: u64, halt: std.sync.Channel<u8>, fresh: std.sync.Channel<Rail>) needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    if dir.is_empty() { return }
+    let held = had
+    let log = std.path.join(dir, "schedule-check.txt")
+    loop {
+        let now = std.time.wall_ns() / 1_000_000_000
+        let old: str = try { std.sys.Fs.read_text(log)? } catch { std.sys.IoError { .. } => "", std.Malformed { .. } => "" }
+        let was = old.trim().split(" ")
+        let last: i64 = if was.len() == 2u64 { std.num.parse_i64(was[0]) ?? 0 } else { 0 }
+        let useless: u64 = if was.len() == 2u64 { std.num.parse_u64(was[1]) ?? 0u64 } else { 0u64 }
+        if last > now || now - last >= DAY {
+            let done = true
+            match look(url, dir, if useless > held { useless } else { held }, halt) {
+                .Later => done = false
+                .Nothing => ()
+                .Useless(v) => useless = v
+                .New(rail) => { held = rail.version; let _ = fresh.try_send(move rail) }
+            }
+            if done { try { std.sys.write_text(log, "${now} ${useless}\n")? } catch { std.sys.IoError { .. } => () } }
+        }
+        // Wakes hourly, so a computer that slept through the day still catches up.
+        if std.sync.Channel.recv_timeout(halt, HOUR_NS) is .Err(.Closed) { return }
+    }
+}
+
+/// Every timetable on hand: the one that came with the app, then the ones it downloaded.
+pub fn load_rails(dir: str) -> Vec<Rail> needs { std.sys.Fs, std.os.Libc } {
+    let out: Vec<Rail> = [load_rail()]
+    if dir.is_empty() { return out }
+    let names: Vec<std.sys.DirEntry> = try { std.sys.Fs.list(dir)? } catch { std.sys.IoError { .. } => [] }
+    for e in names {
+        if !e.name.starts_with("rail-") || !e.name.ends_with(".txt") { continue }
+        let text: str = try { std.sys.Fs.read_text(std.path.join(dir, e.name))? } catch { std.sys.IoError { .. } => "", std.Malformed { .. } => "" }
+        let r = Rail.read(text)
+        r.version = version_of(e.name.replace("rail-", "v").replace(".txt", ""))
+        if r.sound() { out.push(move r) }
+    }
+    out
+}
+
+/// Removes downloads older than the timetable in use, finished or not.
+pub fn tidy(dir: str, using: u64) needs { std.sys.Fs } {
+    if dir.is_empty() { return }
+    let names: Vec<std.sys.DirEntry> = try { std.sys.Fs.list(dir)? } catch { std.sys.IoError { .. } => [] }
+    for e in names {
+        if e.name.starts_with("rail-") && e.name.ends_with(".txt") {
+            let v = version_of(e.name.replace("rail-", "v").replace(".txt", ""))
+            if v > 0u64 && v < using { scrap(std.path.join(dir, e.name)) }
+        }
+        if e.name.starts_with("schedule-") && e.name.ends_with(".part") {
+            let v = version_of(e.name.replace("schedule-", "v").replace(".part", ""))
+            if v > 0u64 && v <= using { scrap(std.path.join(dir, e.name)) }
+        }
+    }
+}
+
+/// How well a timetable suits a date: covers it, has at least begun, or neither.
+priv fn Rail.fit(r: Rail, date: i64) -> u64 { if r.from > date { 0u64 } else if r.to >= date { 2u64 } else { 1u64 } }
+
+priv fn Rail.beats(a: Rail, b: Rail, date: i64) -> bool {
+    if a.lines.len() == 0u64 { return false }
+    if b.lines.len() == 0u64 { return true }
+    let (x, y) = (a.fit(date), b.fit(date))
+    if x != y { x > y } else { a.version > b.version }
+}
+
+/// Puts the right timetable for the day on screen in `rail`, keeping the chosen line.
+/// SEPTA posts schedules days before they start, so the newest isn't always the one.
+pub fn settle(mut s: Model) {
+    let date = ymd(s.today + s.ahead)
+    let best: Option<u64> = .None
+    for i in 0..s.spare.len() {
+        let over = if best is .Some(b) { s.spare[i].beats(s.spare[b], date) } else { s.spare[i].beats(s.rail, date) }
+        if over { best = .Some(i) }
+    }
+    let .Some(i) = best else { return }
+    let code: str = if s.line < s.rail.lines.len() { s.rail.lines[s.line].code.clone() } else { "LAN" }
+    std.mem.swap(mut s.rail, mut s.spare[i])
+    s.line = 0u64
+    for n in 0..s.rail.lines.len() { if s.rail.lines[n].code == code { s.line = n } }
+    s.slide = .None
+}

@@ -1,0 +1,48 @@
+/// Just enough zip to open SEPTA's releases. Anything odd is `None`.
+namespace septa
+
+/// No file in a rail schedule comes near this.
+priv const MOST: u64 = 268435456
+
+priv fn two(z: [u8], i: u64) -> u64 { z[i].to_u64() + z[i + 1u64].to_u64() * 256u64 }
+priv fn four(z: [u8], i: u64) -> u64 { two(z, i) + two(z, i + 2u64) * 65536u64 }
+
+/// The file called `want`, unpacked and checked.
+pub fn unzip(z: [u8], want: str) -> Option<Vec<u8>> {
+    let n = z.len()
+    if n < 22u64 { return .None }
+    // The index is at the end, before a comment of up to 64 KB.
+    let i = n - 22u64
+    let floor = if i > 65535u64 { i - 65535u64 } else { 0u64 }
+    while four(z, i) != 0x06054b50u64 {
+        if i == floor { return .None }
+        i -= 1u64
+    }
+    let count = two(z, i + 10u64)
+    let at = four(z, i + 16u64)
+    for _ in 0..count {
+        if at + 46u64 > n || four(z, at) != 0x02014b50u64 { return .None }
+        let method = two(z, at + 10u64)
+        let sum = four(z, at + 16u64)
+        let packed = four(z, at + 20u64)
+        let size = four(z, at + 24u64)
+        let name_end = at + 46u64 + two(z, at + 28u64)
+        if name_end > n { return .None }
+        let name: str = std.bytes.to_str(z[at + 46u64..name_end]) ?? ""
+        if name == want {
+            let head = four(z, at + 42u64)
+            if head + 30u64 > n || four(z, head) != 0x04034b50u64 { return .None }
+            let from = head + 30u64 + two(z, head + 26u64) + two(z, head + 28u64)
+            if from + packed > n || size > MOST { return .None }
+            let body = z[from..from + packed]
+            let out: Vec<u8> = []
+            if method == 0u64 { out = std.slice.to_vec(body) }
+            else if method == 8u64 { out = std.compress.deflate.inflate_raw(body, size) catch { _ => return .None } }
+            else { return .None }
+            if out.len() != size || std.hash.crc32(out).to_u64() != sum { return .None }
+            return .Some(move out)
+        }
+        at = name_end + two(z, at + 30u64) + two(z, at + 32u64)
+    }
+    .None
+}
