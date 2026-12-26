@@ -228,6 +228,28 @@ pub fn body<Msg>(mut v: ui.View<Msg>, key: str, size: f32, kind: u64, seed: u64,
     }
 }
 
+/// Prints a square picture written as text, one string a row: `@` glows, `O` is bright,
+/// `+` and `o` are darker, and a space is empty. For logos. At most 256 marks fit.
+/// Rows lean a little left and right in turn, so a mirrored picture looks printed but stays balanced.
+pub fn stamp<Msg>(mut v: ui.View<Msg>, key: str, size: f32, rows: Vec<str>) {
+    v.canvas_static(key, ui.Size { w: size, h: size }) { mut c =>
+        let pitch = size / rows.len().to_f32()
+        for r in 0..rows.len() {
+            let lean: f32 = if r % 2u64 == 0u64 { 0.37 } else { 0.63 }
+            for q in 0..rows[r].len() {
+                let tone: f32 = match rows[r].byte(q) { 64u8 => 1.0, 79u8 => 0.62, 43u8 => 0.5, 111u8 => 0.42, _ => 0.0 }
+                if tone > 0.0 {
+                    let px = (q.to_f32() + lean) * pitch
+                    let py = (r.to_f32() + 0.5) * pitch
+                    let half = pitch * 0.47 * std.f32.sqrt(tone)
+                    let hex: u32 = if tone > 0.86 { 0xffb3bcu32 } else if tone > 0.55 { 0xf0384fu32 } else { 0xb8182fu32 }
+                    c.line(ui.canvas.Pt.new(px - half, py), ui.canvas.Pt.new(px + half, py),
+                        ui.canvas.StrokeStyle { width: half * 2.0, ink: hue(hex) })
+                }
+            }
+        }
+    }
+}
 /// How many cells `s` takes: its characters, not its bytes.
 pub fn cells(s: str) -> u64 {
     let n: u64 = 0

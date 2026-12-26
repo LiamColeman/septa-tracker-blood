@@ -62,7 +62,7 @@ priv fn sidebar(mut v: ui.View<Msg>, s: Model, t: theme.Type) {
     let st = theme.fill(mut v, theme.SIDE)
     v.col("side", ui.Box { w: .Fixed(216.0), h: .Fill, style: st }) { mut v =>
         v.row("top", ui.Box { h: .Fixed(64.0), align: .Center, gap: 6.0, pad: ui.Insets { left: 12.0 } }) { mut v =>
-            theme.body(mut v, "mark", 32.0, 1u64, 5u64, true, false)
+            logo(mut v, "mark", 42.0)
             theme.wordmark(mut v, t, "name", "septa", 25.0)
         }
         theme.rule(mut v, "r")
@@ -79,8 +79,11 @@ priv fn sidebar(mut v: ui.View<Msg>, s: Model, t: theme.Type) {
         }
         theme.item(mut v, t, "find", "find a station", s.page == .Pick && s.goal == .Stop, 0u64, .Choose(.Stop))
         v.space()
-        v.row("time", ui.Box { h: .Fixed(44.0), align: .Center, pad: ui.Insets { left: 14.0 } }) { mut v =>
+        v.row("time", ui.Box { h: .Fixed(26.0), align: .Center, pad: ui.Insets { left: 14.0 } }) { mut v =>
             theme.say(mut v, t, "t", clock(s.mins), 13.0, theme.BODY, theme.DIM)
+        }
+        v.row("whose", ui.Box { h: .Fixed(34.0), align: .Center, pad: ui.Insets { left: 14.0 } }) { mut v =>
+            theme.say(mut v, t, "t", "unofficial, not from septa", 12.0, theme.BODY, theme.FAINT)
         }
     }
 }

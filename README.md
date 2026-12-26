@@ -2,7 +2,9 @@
 
 A desktop tracker for SEPTA Regional Rail, written in [Blood](https://blood-lang.org).
 
-> **This app is in beta.** Expect rough edges, and check [septa.org](https://www.septa.org) before a trip you can't miss. It's unofficial: not made or endorsed by SEPTA.
+> **This is an unofficial app.** It isn't made, endorsed or supported by SEPTA, and its logo isn't SEPTA's.
+>
+> **It's also in beta.** Expect rough edges, and check [septa.org](https://www.septa.org) before a trip you can't miss.
 
 ![The live map, with late trains in red](docs/map.png)
 
@@ -108,6 +110,7 @@ Screenshots use the sample answers in `dev/fixtures`, so they work without a con
 | `app/app.blood` | The app's state and window loop |
 | `app/screens.blood` | The sidebar and most pages |
 | `app/map.blood` | The live map |
+| `app/logo.blood` | The logo |
 | `app/times.blood` | The timetables page |
 | `app/feed.blood` | SEPTA's feeds and time formats |
 | `app/net.blood` | Fetching, saved answers and pins |

@@ -1,0 +1,42 @@
+/// The app's logo: a train in a circle.
+namespace septa
+
+/// Drawn by `theme.stamp`, which explains the marks.
+const LOGO: [str; 21] = [
+    "        +++++        ",
+    "      +++   +++      ",
+    "    ++         ++    ",
+    "   ++   OOOOO   ++   ",
+    "  ++  OOOOOOOOO  ++  ",
+    "  +  OOOOOOOOOOO  +  ",
+    " +   O   O O   O   + ",
+    " +   O   O O   O   + ",
+    "++   O   O O   O   ++",
+    "+    O   O O   O    +",
+    "+    OOOOOoOOOOO    +",
+    "+    O@@OOoOO@@O    +",
+    "++   O@@OOoOO@@O   ++",
+    " +   OOOOOOOOOOO   + ",
+    " +    ooooooooo    + ",
+    "  +    O     O    +  ",
+    "  ++  oOoooooOo  ++  ",
+    "   ++O         O++   ",
+    "    ++         ++    ",
+    "      +++   +++      ",
+    "        +++++        ",
+]
+
+pub fn logo(mut v: ui.View<Msg>, key: str, size: f32) {
+    let rows: Vec<str> = []
+    for i in 0..LOGO.len() { rows.push(LOGO[i].clone()) }
+    theme.stamp(mut v, key, size, rows)
+}
+
+test "the logo is square and fits a canvas" {
+    let used: u64 = 0
+    for i in 0..LOGO.len() {
+        assert LOGO[i].len() == LOGO.len()
+        for q in 0..LOGO[i].len() { if LOGO[i].byte(q) != 32u8 { used += 1u64 } }
+    }
+    assert used == 179u64
+}
