@@ -1,6 +1,6 @@
 # septa-tracker-blood
 
-A desktop tracker for SEPTA Regional Rail, written in [Blood](https://blood-lang.org).
+A desktop tracker for SEPTA Regional Rail, written in [blood-lang](https://blood-lang.org).
 
 > **This is an unofficial app.** It isn't made, endorsed or supported by SEPTA, and its logo isn't SEPTA's.
 >
@@ -36,7 +36,7 @@ You need:
 - Git
 - LLVM, with clang 19 or newer
 - Visual Studio C++ Build Tools, with a Windows SDK
-- Blood 0.0.22
+- [blood-lang](https://blood-lang.org) 0.0.24
 
 Then, in PowerShell:
 
@@ -46,19 +46,45 @@ cd septa-tracker-blood
 .\build.ps1 -Run
 ```
 
-The first build also downloads Blood's source code into `.build`. If Blood isn't installed, the script stops and tells you how to install it.
+The first build also downloads blood-lang's source code into `.build`. If blood-lang isn't installed, the script stops and tells you how to install it.
 
 The finished app is `dist\septa.exe`. Keep the `fonts` and `data` folders next to it. Close the app before you build again.
 
-### Linux and macOS
+The app was built and tested on Windows with an earlier blood-lang. It hasn't been retested there since the move to 0.0.24.
 
-The current version has only been tested on Windows. The script for Linux and macOS is here if you'd like to try it:
+### macOS
+
+This version builds and runs on an Apple Silicon Mac. You need:
+
+- macOS 15 or newer, on Apple Silicon
+- Xcode Command Line Tools 16.3 or newer
+- [blood-lang](https://blood-lang.org) 0.0.24
+
+Then, in a terminal:
 
 ```sh
+git clone https://github.com/LiamColeman/septa-tracker-blood.git
+cd septa-tracker-blood
 ./build.sh run
 ```
 
-You need Blood 0.0.22, clang, git and curl. On Linux you also need a Vulkan driver, wgpu-native v29, and the development packages for FreeType, HarfBuzz, Fontconfig, Wayland, xkbcommon and XCB.
+The finished app is `dist/septa`. Keep the `fonts` and `data` folders next to it.
+
+You can also build it without the script:
+
+```sh
+blood pkg fetch
+mkdir -p dist
+blood build septa.main -o dist/septa
+cp -R fonts data dist/
+./dist/septa
+```
+
+If your terminal can't find `blood`, add `~/.blood/bin` to your `PATH`.
+
+### Linux
+
+Linux hasn't been tested. `./build.sh run` is there if you'd like to try it. You need [blood-lang](https://blood-lang.org) 0.0.24, clang 19 or newer, git, curl, a Vulkan driver, wgpu-native v29, and the development packages for FreeType, HarfBuzz, Fontconfig, Wayland, xkbcommon and XCB.
 
 ## Using it
 
@@ -124,7 +150,7 @@ Screenshots use the sample answers in `dev/fixtures`, so they work without a con
 
 Three settings help with testing: `SEPTA_API` points the app at another server, `SEPTA_RELEASES` does the same for schedule checks, and `SEPTA_DATA` changes where it saves things.
 
-The app fetches with your system's `curl`, because Blood's own secure connections are still pre-alpha.
+The app fetches with your system's `curl`, because blood-lang's own secure connections are still pre-alpha.
 
 ### Updating the bundled timetable
 

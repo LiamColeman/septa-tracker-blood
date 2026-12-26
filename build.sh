@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
 # Builds the app on Linux or macOS into dist/. `./build.sh run` starts it, `./build.sh test` tests it,
 # `./build.sh shots DIR` saves screenshots from dev/shots.blood without opening a window.
-# Blood 0.0.22 can't compile its own UI package on Linux when it's fetched as a dependency
+# Blood 0.0.22 couldn't compile its own UI package on Linux when it's fetched as a dependency
 # (it turns off the inline asm that package uses), so this builds against a pinned checkout.
 set -euo pipefail
 cd "$(dirname "$0")"
-VER=0.0.22
+VER=0.0.24
 export PATH="$HOME/.blood/bin:$PATH"
 command -v blood >/dev/null || { echo "Install Blood $VER first: https://blood-lang.org" >&2; exit 1; }
-root=$PWD; src=$root/.build/blood
+root=$PWD; src=$root/.build/blood-$VER
 [ -d "$src" ] || git clone -q --depth 1 --branch "v$VER" -c advice.detachedHead=false https://github.com/anomalyco/blood "$src"
-printf 'Workspace { members: ["std", "pkg/verify", "pkg/abi", "pkg/ui", "pkg/ui/tokens", "pkg/ui/authority", "pkg/ui/doc", "pkg/ui/handoff", "pkg/ui/render_plan", "pkg/septa"] }\n' > "$src/workspace.blood"
+printf 'Workspace { members: ["std", "pkg/verify", "pkg/abi", "pkg/color", "pkg/gpu", "pkg/motion", "pkg/ui", "pkg/ui/tokens", "pkg/ui/authority", "pkg/ui/doc", "pkg/ui/handoff", "pkg/ui/render_plan", "pkg/septa"] }\n' > "$src/workspace.blood"
 rm -rf "$src/pkg/septa"; mkdir -p "$src/pkg/septa"
 cp -R app theme dev "$src/pkg/septa/"
 sed -E 's/source: \.Blood, //; s/, allow_callbacks: \[[^]]*\]//' package.blood > "$src/pkg/septa/package.blood"

@@ -7,9 +7,9 @@
 # Needs git, LLVM (clang 19+ and lld-link), and the Visual Studio C++ Build Tools with a Windows SDK.
 param([switch]$Run, [switch]$Test, [string]$Shots, [string]$Schedule)
 $ErrorActionPreference = 'Stop'
-$ver = '0.0.22'
+$ver = '0.0.24'
 $root = $PSScriptRoot
-$src = Join-Path $root '.build\blood'
+$src = Join-Path $root ".build\blood-$ver"
 $utf8 = New-Object System.Text.UTF8Encoding($false)
 
 function Check($what) { if ($LASTEXITCODE -ne 0) { throw "$what failed (exit $LASTEXITCODE)" } }
@@ -31,7 +31,7 @@ if (-not (Get-Command blood -ErrorAction SilentlyContinue)) {
     throw "Blood isn't installed. Its official installer is now at $src\tools\install\install.ps1. Read it, then run:`n  powershell -ExecutionPolicy Bypass -File `"$src\tools\install\install.ps1`" -Version $ver"
 }
 
-[IO.File]::WriteAllText("$src\workspace.blood", 'Workspace { members: ["std", "pkg/verify", "pkg/abi", "pkg/ui", "pkg/ui/tokens", "pkg/ui/authority", "pkg/ui/doc", "pkg/ui/handoff", "pkg/ui/render_plan", "pkg/septa"] }' + "`n", $utf8)
+[IO.File]::WriteAllText("$src\workspace.blood", 'Workspace { members: ["std", "pkg/verify", "pkg/abi", "pkg/color", "pkg/gpu", "pkg/motion", "pkg/ui", "pkg/ui/tokens", "pkg/ui/authority", "pkg/ui/doc", "pkg/ui/handoff", "pkg/ui/render_plan", "pkg/septa"] }' + "`n", $utf8)
 $pkg = Join-Path $src 'pkg\septa'
 if (Test-Path $pkg) { Remove-Item -Recurse -Force $pkg }
 New-Item -ItemType Directory -Force $pkg | Out-Null
