@@ -1,0 +1,130 @@
+/// Presses through the app on the real renderer with no window, saving a PNG at each stop.
+/// Answers come from dev/fixtures, SEPTA's own from Christmas night 2026.
+namespace septa.shots
+
+struct Rig {
+    sh: ui.Window
+    w: ui.Scene<septa.Msg>
+    app: septa.Model = septa.Model {}
+    now: u64 = 1_000_000_000u64
+    out: str
+    live: bool = true
+}
+
+priv fn feed(mut r: Rig, ev: ui.Input) { r.w.input_with(mut r.app, ev, septa.draw, septa.on) }
+
+/// Answers whatever the page asked for.
+priv fn answer(mut r: Rig) needs { std.sys.Fs } {
+    for ask in move septa.due(mut r.app) {
+        let name: str = match ask.kind {
+            .Trip => if ask.path.contains("req2=Paoli") { "trip-change" } else if ask.path.contains("req1=Lansdale") { "trip-in" } else { "trip-out" }
+            .Board => "board"
+            .Trains => "trains"
+            .Train => "train"
+            .Alerts => "alerts"
+        }
+        let body: str = try { std.sys.Fs.read_text("dev/fixtures/${name}.json")? } catch { std.sys.IoError { .. } => "", std.Malformed { .. } => "" }
+        let at = if r.live { r.app.now - 12 } else { r.app.now - 1860 }
+        septa.land(mut r.app, septa.Reply { kind: ask.kind, path: ask.path.clone(), body, at, live: r.live })
+    }
+    r.w.invalidate()
+}
+
+priv fn wait(mut r: Rig, ms: u64) needs { ui.WindowHost, std.sys.Fs } {
+    answer(mut r)
+    for _ in 0..(ms / 16u64 + 2u64) {
+        r.now += 16_000_000u64
+        let now = r.now
+        feed(mut r, .Tick { now_ns: now })
+        let kind = r.w.step_host_with(r.app, mut r.sh, septa.draw)
+        if !(kind is ui.engine.FrameKind.Idle) {
+            let more = r.w.wants_frame()
+            let _ = r.sh.present_offscreen(mut r.w, kind, more)
+        }
+    }
+}
+
+priv fn snap(mut r: Rig, name: str) needs { ui.WindowHost, std.sys.Stdio, std.sys.Fs } {
+    wait(mut r, 60u64)
+    let ok = r.sh.screenshot("${r.out}/${name}.png")
+    std.sys.Stdio.eprintln("${name}: ${ok}, ${r.w.node_count()} nodes")
+}
+
+priv fn click(mut r: Rig, x: f32, y: f32) needs { ui.WindowHost, std.sys.Fs } {
+    feed(mut r, .Move { x, y })
+    wait(mut r, 30u64)
+    feed(mut r, .Down { x, y })
+    wait(mut r, 30u64)
+    feed(mut r, .Up { x, y })
+    wait(mut r, 60u64)
+}
+
+priv fn rig(w: f32, h: f32, out: str) -> Rig needs { ui.WindowHost, std.os.Libc, std.sys.Stdio, std.sys.Fs } {
+    let sh = ui.Window.open(w, h, "shots", .Dark, .Headless {})
+    let own_type = theme.load_type(mut sh)
+    std.sys.Stdio.eprintln("fonts: ${own_type}")
+    let own: str = ""
+    own.push(out)
+    // 9:31 pm on the night the samples were taken.
+    Rig { sh: move sh, w: ui.Scene.open<septa.Msg>(2048u64, w, h), app: septa.Model { own_type, trips: [septa.Trip { from: "Lansdale", to: "Suburban Station" }, septa.Trip { from: "Suburban Station", to: "Lansdale" }], stops: ["Lansdale", "Suburban Station"], now: 1_798_252_260, mins: 1291u64, today: 20812, day_mins: 1291u64, rail: septa.load_rail(), line: 5u64, way: 1u64 }, out: move own }
+}
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost, std.os.Libc, std.sys.Host } {
+        let args = std.os.args()
+        let out: str = if args.len() > 0u64 { args[0u64].clone() } else { "." }
+        let r = rig(1040.0, 700.0, out)
+        if !r.sh.is_open() { std.sys.Stdio.eprintln("no renderer"); return 2u8 }
+        snap(mut r, "1-trips")
+        click(mut r, 80.0, 319.0)
+        snap(mut r, "2-board")
+        click(mut r, 80.0, 139.0)
+        snap(mut r, "3-live-trains")
+        septa.update(mut r.app, .Train("5369"))
+        snap(mut r, "4-train")
+        click(mut r, 80.0, 229.0)
+        snap(mut r, "5-alerts")
+        click(mut r, 363.0, 77.0)
+        std.sys.Stdio.eprintln("only airport: ${r.app.only == ["Airport"]}")
+        snap(mut r, "5-alerts-airport")
+        septa.update(mut r.app, .Go(.Trips))
+        wait(mut r, 60u64)
+        click(mut r, 310.0, 425.0)
+        std.sys.Stdio.eprintln("picker open: ${r.app.page == .Pick}")
+        feed(mut r, .Commit { text: "amb" })
+        feed(mut r, .Key { key: .Enter })
+        wait(mut r, 60u64)
+        std.sys.Stdio.eprintln("from: ${r.app.from}")
+        feed(mut r, .Commit { text: "pa" })
+        snap(mut r, "6-pick")
+        septa.update(mut r.app, .Pick("Paoli"))
+        snap(mut r, "7-pinned")
+        r.live = false
+        r.app.now += 1260
+        r.app.mins += 21u64
+        snap(mut r, "8-offline")
+        r.live = true
+        click(mut r, 80.0, 169.0)
+        snap(mut r, "9-map")
+        let was = r.app.cx
+        feed(mut r, .Move { x: 800.0, y: 560.0 })
+        feed(mut r, .Down { x: 800.0, y: 560.0 })
+        wait(mut r, 30u64)
+        feed(mut r, .Move { x: 700.0, y: 500.0 })
+        wait(mut r, 30u64)
+        feed(mut r, .Up { x: 700.0, y: 500.0 })
+        wait(mut r, 30u64)
+        std.sys.Stdio.eprintln("drag moved the map: ${r.app.cx > was}")
+        for _ in 0..5u64 { feed(mut r, .Wheel { x: 640.0, y: 420.0, dy: -24.0 }) }
+        std.sys.Stdio.eprintln("wheel zoomed to ${r.app.zoom}")
+        snap(mut r, "9-map-wheel")
+        septa.update(mut r.app, .Look(9.0))
+        snap(mut r, "10-map-center")
+        click(mut r, 80.0, 199.0)
+        snap(mut r, "11-times")
+        septa.update(mut r.app, .Day(1))
+        snap(mut r, "12-times-tomorrow")
+        r.sh.close()
+        0u8
+    }
+}

@@ -1,0 +1,248 @@
+[
+ {
+  "station": "Doylestown",
+  "sched_tm": "10:23 pm",
+  "est_tm": "10:23 pm",
+  "act_tm": "na"
+ },
+ {
+  "station": "Delaware Valley College",
+  "sched_tm": "10:27 pm",
+  "est_tm": "10:27 pm",
+  "act_tm": "na"
+ },
+ {
+  "station": "New Britain",
+  "sched_tm": "10:29 pm",
+  "est_tm": "10:29 pm",
+  "act_tm": "na"
+ },
+ {
+  "station": "Chalfont",
+  "sched_tm": "10:32 pm",
+  "est_tm": "10:32 pm",
+  "act_tm": "na"
+ },
+ {
+  "station": "Colmar",
+  "sched_tm": "10:36 pm",
+  "est_tm": "10:36 pm",
+  "act_tm": "na"
+ },
+ {
+  "station": "Fortuna",
+  "sched_tm": "10:38 pm",
+  "est_tm": "10:38 pm",
+  "act_tm": "na"
+ },
+ {
+  "station": "9TH Street Lansdale",
+  "sched_tm": "10:40 pm",
+  "est_tm": "10:40 pm",
+  "act_tm": "na"
+ },
+ {
+  "station": "Lansdale",
+  "sched_tm": "10:45 pm",
+  "est_tm": "10:45 pm",
+  "act_tm": "na"
+ },
+ {
+  "station": "Pennbrook",
+  "sched_tm": "10:48 pm",
+  "est_tm": "10:48 pm",
+  "act_tm": "na"
+ },
+ {
+  "station": "North Wales",
+  "sched_tm": "10:51 pm",
+  "est_tm": "10:51 pm",
+  "act_tm": "na"
+ },
+ {
+  "station": "Gwynedd Valley",
+  "sched_tm": "10:55 pm",
+  "est_tm": "10:55 pm",
+  "act_tm": "na"
+ },
+ {
+  "station": "Penllyn",
+  "sched_tm": "10:57 pm",
+  "est_tm": "10:57 pm",
+  "act_tm": "na"
+ },
+ {
+  "station": "Ambler",
+  "sched_tm": "11:00 pm",
+  "est_tm": "11:00 pm",
+  "act_tm": "na"
+ },
+ {
+  "station": "Fort Washington",
+  "sched_tm": "11:03 pm",
+  "est_tm": "11:03 pm",
+  "act_tm": "na"
+ },
+ {
+  "station": "Oreland",
+  "sched_tm": "11:06 pm",
+  "est_tm": "11:06 pm",
+  "act_tm": "na"
+ },
+ {
+  "station": "North Hills",
+  "sched_tm": "11:08 pm",
+  "est_tm": "11:08 pm",
+  "act_tm": "na"
+ },
+ {
+  "station": "Glenside",
+  "sched_tm": "11:11 pm",
+  "est_tm": "11:11 pm",
+  "act_tm": "na"
+ },
+ {
+  "station": "Jenkintown Wyncote",
+  "sched_tm": "11:14 pm",
+  "est_tm": "11:14 pm",
+  "act_tm": "na"
+ },
+ {
+  "station": "Fern Rock T C",
+  "sched_tm": "11:19 pm",
+  "est_tm": "11:19 pm",
+  "act_tm": "na"
+ },
+ {
+  "station": "Wayne Junction",
+  "sched_tm": "11:23 pm",
+  "est_tm": "11:23 pm",
+  "act_tm": "na"
+ },
+ {
+  "station": "North Broad",
+  "sched_tm": "11:28 pm",
+  "est_tm": "11:28 pm",
+  "act_tm": "na"
+ },
+ {
+  "station": "Temple University",
+  "sched_tm": "11:30 pm",
+  "est_tm": "11:30 pm",
+  "act_tm": "na"
+ },
+ {
+  "station": "Jefferson Station",
+  "sched_tm": "11:36 pm",
+  "est_tm": "11:36 pm",
+  "act_tm": "na"
+ },
+ {
+  "station": "Suburban Station",
+  "sched_tm": "11:41 pm",
+  "est_tm": "11:41 pm",
+  "act_tm": "na"
+ },
+ {
+  "station": "Gray 30th Street",
+  "sched_tm": "11:46 pm",
+  "est_tm": "11:46 pm",
+  "act_tm": "na"
+ },
+ {
+  "station": "Penn Medicine Station",
+  "sched_tm": "11:49 pm",
+  "est_tm": "11:49 pm",
+  "act_tm": "na"
+ },
+ {
+  "station": "49th Street",
+  "sched_tm": "11:52 pm",
+  "est_tm": "11:52 pm",
+  "act_tm": "na"
+ },
+ {
+  "station": "Angora",
+  "sched_tm": "11:55 pm",
+  "est_tm": "11:55 pm",
+  "act_tm": "na"
+ },
+ {
+  "station": "Fernwood-Yeadon",
+  "sched_tm": "11:56 pm",
+  "est_tm": "11:56 pm",
+  "act_tm": "na"
+ },
+ {
+  "station": "Lansdowne",
+  "sched_tm": "11:58 pm",
+  "est_tm": "11:58 pm",
+  "act_tm": "na"
+ },
+ {
+  "station": "Gladstone",
+  "sched_tm": "12:00 am",
+  "est_tm": "12:00 am",
+  "act_tm": "na"
+ },
+ {
+  "station": "Clifton-Aldan",
+  "sched_tm": "12:02 am",
+  "est_tm": "12:02 am",
+  "act_tm": "na"
+ },
+ {
+  "station": "Primos",
+  "sched_tm": "12:03 am",
+  "est_tm": "12:03 am",
+  "act_tm": "na"
+ },
+ {
+  "station": "Secane",
+  "sched_tm": "12:05 am",
+  "est_tm": "12:05 am",
+  "act_tm": "na"
+ },
+ {
+  "station": "Morton",
+  "sched_tm": "12:08 am",
+  "est_tm": "12:08 am",
+  "act_tm": "na"
+ },
+ {
+  "station": "Swarthmore",
+  "sched_tm": "12:10 am",
+  "est_tm": "12:10 am",
+  "act_tm": "na"
+ },
+ {
+  "station": "Wallingford",
+  "sched_tm": "12:12 am",
+  "est_tm": "12:12 am",
+  "act_tm": "na"
+ },
+ {
+  "station": "Moylan-Rose Valley",
+  "sched_tm": "12:14 am",
+  "est_tm": "12:14 am",
+  "act_tm": "na"
+ },
+ {
+  "station": "Media",
+  "sched_tm": "12:15 am",
+  "est_tm": "12:15 am",
+  "act_tm": "na"
+ },
+ {
+  "station": "Elwyn Station",
+  "sched_tm": "12:20 am",
+  "est_tm": "12:20 am",
+  "act_tm": "na"
+ },
+ {
+  "station": "Wawa",
+  "sched_tm": "12:30 am",
+  "est_tm": "12:30 am",
+  "act_tm": "na"
+ }
+]

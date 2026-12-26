@@ -1,0 +1,10 @@
+Package {
+    name: "septa"
+    version: "0.1.0"
+    entry: "septa.main"
+    // No C of our own. This only lets the program ask where it lives, to find `fonts/`.
+    ffi: .Some { value: Ffi { symbols: [] } }
+    deps: [
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+    ]
+}

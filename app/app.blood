@@ -1,0 +1,354 @@
+/// A Regional Rail tracker: pinned trips, station boards, live trains and alerts.
+namespace septa
+
+@derive(Copy, Eq)
+pub enum Page { Trips, Board, Trains, Map, Times, Train, Alerts, Pick }
+
+/// What the station picker is choosing.
+@derive(Copy, Eq)
+pub enum Goal { From, To, Stop }
+
+@derive(Eq)
+pub struct Trip { pub from: str, pub to: str }
+
+pub struct Model {
+    /// Whether the bundled fonts loaded.
+    pub own_type: bool = false
+    pub page: Page = .Trips
+    pub back: Page = .Trips
+    pub trips: Vec<Trip> = []
+    pub stops: Vec<str> = []
+    pub board: str = ""
+    pub train: str = ""
+    pub late_only: bool = false
+    /// Lines whose alerts to show, by name. Empty means all of them.
+    pub only: Vec<str> = []
+    pub goal: Goal = .From
+    pub from: str = ""
+    pub search: str = ""
+    pub feeds: Vec<Feed> = []
+    /// Unix seconds, and minutes after local midnight.
+    pub now: i64 = 0
+    pub mins: u64 = 0
+    /// The timetable's day, counted from 1970, and minutes into it. It turns over at 3 am.
+    pub today: i64 = 0
+    pub day_mins: u64 = 0
+    pub rail: Rail = Rail {}
+    /// The middle of the map, and how close it is.
+    pub cx: f32 = 0.415
+    pub cy: f32 = 0.35
+    pub zoom: f32 = 1.0
+    /// The map while the mouse is down: where it went down, where it was last, and whether
+    /// it has moved far enough to be a drag and not a click.
+    pub grip: bool = false
+    pub dragged: bool = false
+    pub down_x: f32 = 0.0
+    pub down_y: f32 = 0.0
+    pub last_x: f32 = 0.0
+    pub last_y: f32 = 0.0
+    /// The map label under the pointer.
+    pub hot: str = ""
+    /// The timetable shown: line, direction, days ahead, and first column once you've moved it.
+    pub line: u64 = 0
+    pub way: u64 = 0
+    pub ahead: i64 = 0
+    pub slide: Option<u64> = .None
+    /// Pins changed and need saving.
+    pub dirty: bool = false
+}
+
+pub enum Msg {
+    Go(Page)
+    Board(str)
+    Train(str)
+    Late
+    Search(str)
+    Choose(Goal)
+    Pick(str)
+    First
+    Flip(u64)
+    Drop(u64)
+    Hold
+    Refresh
+    /// The mouse on the map, in points. `scale` is points to one map unit.
+    Grip { x: f32, y: f32 }
+    Pull { x: f32, y: f32, scale: f32 }
+    LetGo
+    Hot(str)
+    /// Zooms and keeps what's `x`, `y` points from the map's middle where it is. `fit` is the scale at zoom 1.
+    ZoomAt { by: f32, x: f32, y: f32, fit: f32 }
+    Zoom(f32)
+    Look(f32)
+    Line(u64)
+    Way(u64)
+    Day(i64)
+    Slide(u64)
+    Only(str)
+    AllLines
+}
+
+pub fn Model.feed(s: Model, path: str) -> Option<u64> {
+    for i in 0..s.feeds.len() { if s.feeds[i].path == path { return .Some(i) } }
+    .None
+}
+
+/// Whether the alerts page shows a line's alerts.
+pub fn Model.shows(s: Model, line: str) -> bool { s.only.is_empty() || s.only.contains(line) }
+
+/// Stations whose name matches the search box, by either spelling.
+pub fn matches(search: str) -> Vec<str> {
+    let want = std.text.ascii_lower_str(search.trim())
+    let out: Vec<str> = []
+    for i in 0..STATIONS.len() {
+        let name: str = STATIONS[i].clone()
+        let hay = std.text.ascii_lower_str("${name} ${nice(name)}")
+        if want.is_empty() || hay.contains(want) { out.push(move name) }
+    }
+    out
+}
+
+pub fn update(mut s: Model, move msg: Msg) {
+    match move msg {
+        .Go(p) => { s.page = p; s.grip = false }
+        .Board(stop) => { s.board = move stop; s.page = .Board; s.grip = false }
+        .Train(id) => { if s.page != .Train { s.back = s.page }; s.train = move id; s.page = .Train; s.grip = false }
+        .Late => s.late_only = !s.late_only
+        .Search(text) => s.search = move text
+        .Choose(goal) => { s.goal = goal; s.search = ""; s.from = ""; s.page = .Pick }
+        .Pick(stop) => pick(mut s, move stop)
+        .First => {
+            let hits = matches(s.search)
+            if !s.search.trim().is_empty() && hits.len() > 0u64 { pick(mut s, hits[0].clone()) }
+        }
+        .Flip(i) => if i < s.trips.len() {
+            let flipped = Trip { from: s.trips[i].to.clone(), to: s.trips[i].from.clone() }
+            s.trips[i] = move flipped
+            s.dirty = true
+        }
+        .Drop(i) => if i < s.trips.len() { let _ = try s.trips.remove(i); s.dirty = true }
+        .Hold => {
+            let at: Option<u64> = .None
+            for i in 0..s.stops.len() { if s.stops[i] == s.board { at = .Some(i) } }
+            if at is .Some(i) { let _ = try s.stops.remove(i) } else { s.stops.push(s.board.clone()) }
+            s.dirty = true
+        }
+        .Refresh => for f in mut s.feeds { f.asked = 0 }
+        .Grip { x, y } => {
+            s.grip = true
+            s.dragged = false
+            s.down_x = x
+            s.down_y = y
+            s.last_x = x
+            s.last_y = y
+        }
+        .Pull { x, y, scale } => if s.grip {
+            if std.f32.abs(x - s.down_x) > 4.0 || std.f32.abs(y - s.down_y) > 4.0 { s.dragged = true }
+            if s.dragged {
+                s.cx = held(s.cx - (x - s.last_x) / scale, WORLD_W)
+                s.cy = held(s.cy - (y - s.last_y) / scale, WORLD_H)
+                s.last_x = x
+                s.last_y = y
+            }
+        }
+        .LetGo => s.grip = false
+        .Hot(key) => s.hot = move key
+        .Zoom(by) => s.zoom = close(s.zoom * by)
+        .ZoomAt { by, x, y, fit } => {
+            let was = s.zoom
+            // The labels move out from under the pointer.
+            s.hot = ""
+            s.zoom = close(was * by)
+            s.cx = held(s.cx + x / (fit * was) - x / (fit * s.zoom), WORLD_W)
+            s.cy = held(s.cy + y / (fit * was) - y / (fit * s.zoom), WORLD_H)
+            // Zooming out draws the map back to the middle, so it ends on the whole thing.
+            if s.zoom < was { s.cx = reined(s.cx, WORLD_W, s.zoom); s.cy = reined(s.cy, WORLD_H, s.zoom) }
+        }
+        .Look(zoom) => {
+            s.zoom = zoom
+            s.cx = if zoom > 1.0 { CENTER_X } else { WORLD_W * 0.5 }
+            s.cy = if zoom > 1.0 { CENTER_Y } else { WORLD_H * 0.5 }
+        }
+        .Line(i) => { s.line = i; s.slide = .None }
+        .Way(i) => { s.way = i; s.slide = .None }
+        .Day(n) => { s.ahead = n; s.slide = .None }
+        .Slide(i) => s.slide = .Some(i)
+        .Only(line) => {
+            let at: Option<u64> = .None
+            for i in 0..s.only.len() { if s.only[i] == line { at = .Some(i) } }
+            if at is .Some(i) { let _ = try s.only.remove(i) } else { s.only.push(move line) }
+        }
+        .AllLines => s.only = []
+    }
+}
+
+priv fn held(x: f32, most: f32) -> f32 { if x < 0.0 { 0.0 } else if x > most { most } else { x } }
+
+priv fn close(z: f32) -> f32 { if z < 1.0 { 1.0 } else if z > 40.0 { 40.0 } else { z } }
+
+/// Keeps the middle near enough that the view doesn't run past the map's edge.
+priv fn reined(x: f32, most: f32, zoom: f32) -> f32 {
+    let half = most * 0.5 / zoom
+    if x < half { half } else if x > most - half { most - half } else { x }
+}
+
+priv fn pick(mut s: Model, move stop: str) {
+    s.search = ""
+    match s.goal {
+        .From => { s.from = move stop; s.goal = .To }
+        .To => {
+            if stop == s.from { return }
+            let trip = Trip { from: s.from.clone(), to: move stop }
+            let known = false
+            for t in s.trips { if t == trip { known = true } }
+            if !known { s.trips.push(move trip); s.dirty = true }
+            s.page = .Trips
+        }
+        .Stop => { s.board = move stop; s.page = .Board }
+    }
+}
+
+/// What the current page needs.
+priv fn wanted(s: Model) -> Vec<Ask> {
+    let out: Vec<Ask> = []
+    match s.page {
+        .Trips => for t in s.trips { out.push(Ask { kind: .Trip, path: trip_path(t.from, t.to) }) }
+        .Board => out.push(Ask { kind: .Board, path: board_path(s.board) })
+        .Trains => out.push(Ask { kind: .Trains, path: TRAINS_PATH })
+        .Train => {
+            out.push(Ask { kind: .Train, path: train_path(s.train) })
+            out.push(Ask { kind: .Trains, path: TRAINS_PATH })
+        }
+        .Map => out.push(Ask { kind: .Trains, path: TRAINS_PATH })
+        .Times => {}
+        .Alerts => {}
+        .Pick => {}
+    }
+    // Always, for the count in the sidebar.
+    out.push(Ask { kind: .Alerts, path: ALERTS_PATH })
+    out
+}
+
+/// Forgets times too old to trust. They carry no date, so yesterday's would pass for tonight's.
+priv fn expire(mut s: Model) {
+    for f in mut s.feeds {
+        if f.at > 0 && s.now - f.at > 10800 {
+            f.at = 0
+            f.rides = []
+            f.north = []
+            f.south = []
+            f.trains = []
+            f.stops = []
+            f.alerts = []
+        }
+    }
+}
+
+/// The fetches that are due now, marking each as on its way.
+pub fn due(mut s: Model) -> Vec<Ask> {
+    expire(mut s)
+    let out: Vec<Ask> = []
+    for ask in move wanted(s) {
+        let every: i64 = if ask.kind == .Alerts { 300 } else { 30 }
+        let i = s.feed(ask.path) ?? {
+            s.feeds.push(Feed { path: ask.path.clone() })
+            s.feeds.len() - 1u64
+        }
+        if s.feeds[i].waiting || s.now - s.feeds[i].asked < every { continue }
+        s.feeds[i].waiting = true
+        s.feeds[i].asked = s.now
+        out.push(move ask)
+    }
+    out
+}
+
+pub fn land(mut s: Model, r: Reply) {
+    let i = s.feed(r.path) ?? { return }
+    s.feeds[i].waiting = false
+    s.feeds[i].live = r.live
+    if r.body.is_empty() || r.at < s.feeds[i].at { return }
+    if s.feeds[i].read(r.kind, r.body) { s.feeds[i].at = r.at } else { s.feeds[i].live = false }
+}
+
+pub fn on(mut s: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    let was = s.page
+    update(mut s, move msg)
+    if s.page == .Pick && (was != .Pick || s.search.is_empty()) { cmds.focus(ui.key("root").child("page").child("ask").child("find")) }
+    move cmds
+}
+
+/// The clock, in the machine's time zone. SEPTA's times are Eastern.
+priv fn tick(mut s: Model) needs { std.sys.Clock } {
+    let ns = std.time.wall_ns()
+    s.now = ns / 1_000_000_000
+    let t = std.time.Timestamp { ns }
+    let civil = std.time.local(t) ?? std.time.utc(t)
+    s.mins = civil.time.hour.to_u64() * 60u64 + civil.time.minute.to_u64()
+    s.today = std.time.days_from_civil(civil.date)
+    s.day_mins = s.mins
+    if s.mins < 180u64 { s.today -= 1; s.day_mins += 1440u64 }
+}
+
+priv fn fetcher(base: str, dir: str, asks: std.sync.Channel<Ask>, replies: std.sync.Channel<Reply>) needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    loop {
+        let ask = asks.recv() catch { std.sync.ChannelClosed { .. } => return }
+        let _ = replies.try_send(fetch(base, dir, ask))
+    }
+}
+
+priv fn window_loop(mut s: Model, dir: str, asks: std.sync.Channel<Ask>, replies: std.sync.Channel<Reply>) -> u8 needs { ui.WindowHost, std.os.Libc, std.sys.Clock, std.sys.Fs } {
+    let sh = ui.Window.open(1040.0, 700.0, "septa", .Dark, .Standard {})
+    if !sh.is_open() { return 2u8 }
+    defer sh.close()
+    s.own_type = theme.load_type(mut sh)
+    let _ = sh.set_min_size(860.0, 480.0)
+    let w = ui.Scene.open<Msg>(2048u64, 1040.0, 700.0)
+    let ev: buf<ui.engine.HostEvent> = std.buf.filled<ui.engine.HostEvent>(32, ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 })
+    let shown: i64 = 0
+    loop {
+        tick(mut s)
+        let fresh = s.now != shown
+        shown = s.now
+        while replies.try_recv() is .Ok(r) { land(mut s, r); fresh = true }
+        for ask in move due(mut s) { let _ = asks.try_send(move ask); fresh = true }
+        if s.dirty {
+            s.dirty = false
+            if !dir.is_empty() { try { std.sys.write_text(std.path.join(dir, "pins.txt"), pins_text(s.trips, s.stops))? } catch { std.sys.IoError { .. } => () } }
+        }
+        if fresh { w.invalidate() }
+        let kind = w.step_host_with(s, mut sh, draw)
+        if !(kind is ui.engine.FrameKind.Idle) { let _ = sh.present(mut w, kind, w.wants_frame()) }
+        let open = {
+            let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut ev, 0u64, 32u64)
+            sh.poll_inputs_with(16u64, mut into, mut w, mut s, ui.OutlineText {}, draw, on)
+        }
+        if !open { return 0u8 }
+    }
+}
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost, std.os.Libc, std.sys.Host, std.tasks.PoolTasks } {
+        let dir = data_dir()
+        let base = api_base()
+        let s = Model { rail: load_rail() }
+        for i in 0..s.rail.lines.len() { if s.rail.lines[i].code == "LAN" { s.line = i } }
+        if !dir.is_empty() {
+            try { std.sys.Fs.make_dir_all(dir)? } catch { std.sys.IoError { .. } => () }
+            let text: str = try { std.sys.Fs.read_text(std.path.join(dir, "pins.txt"))? } catch { std.sys.IoError { .. } => "", std.Malformed { .. } => "" }
+            if !text.is_empty() { read_pins(mut s, text) }
+        }
+        let asks = std.sync.Channel.new<Ask>(64u64)
+        let replies = std.sync.Channel.new<Reply>(64u64)
+        let code: u8 = 0
+        scope {
+            let a = fork { fetcher(base, dir, asks, replies) }
+            let b = fork { fetcher(base, dir, asks, replies) }
+            code = window_loop(mut s, dir, asks, replies)
+            std.sync.Channel.close(asks)
+            std.tasks.Task.join_ok(move a)
+            std.tasks.Task.join_ok(move b)
+        }
+        std.sync.Channel.release(move asks)
+        std.sync.Channel.release(move replies)
+        code
+    }
+}

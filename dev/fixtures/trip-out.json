@@ -1,0 +1,10 @@
+[
+ {
+  "orig_train": "3570",
+  "orig_line": "Lansdale/Doylestown",
+  "orig_departure_time": "10:44PM",
+  "orig_arrival_time": "11:41PM",
+  "orig_delay": "On time",
+  "isdirect": "true"
+ }
+]

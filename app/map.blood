@@ -1,0 +1,198 @@
+/// The live map: every line's track, every station, and each train where SEPTA last saw it.
+namespace septa
+
+/// Suburban Station, near enough.
+pub const CENTER_X: f32 = 0.4838
+pub const CENTER_Y: f32 = 0.3810
+
+/// Where the map is looking, in points.
+@derive(Copy)
+priv struct Lens { w: f32, h: f32, cx: f32, cy: f32, scale: f32 }
+
+priv fn Lens.x(l: Lens, x: f32) -> f32 { (x - l.cx) * l.scale + l.w * 0.5 }
+priv fn Lens.y(l: Lens, y: f32) -> f32 { (y - l.cy) * l.scale + l.h * 0.5 }
+priv fn Lens.sees(l: Lens, x: f32, y: f32) -> bool { x > 8.0 && y > 10.0 && x < l.w - 8.0 && y < l.h - 10.0 }
+
+/// Space already used by a label.
+@derive(Copy)
+priv struct Taken { x: f32, y: f32, w: f32, h: f32 }
+
+/// A label you can click: its key, where it is, and the train or station it opens.
+priv struct Tag { key: str, at: Taken, train: bool, id: str }
+
+priv fn under(tags: Vec<Tag>, x: f32, y: f32) -> Option<u64> {
+    for i in 0..tags.len() {
+        let a = tags[i].at
+        if x >= a.x && x < a.x + a.w && y >= a.y && y < a.y + a.h { return .Some(i) }
+    }
+    .None
+}
+
+priv fn free(used: Vec<Taken>, a: Taken) -> bool {
+    for b in used { if a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h { return false } }
+    true
+}
+
+/// Where a train is, or `None` when SEPTA has lost it. A lost train is reported in Center City.
+pub fn Train.spot(r: Train) -> Option<(f32, f32)> {
+    if r.late >= 999 { return .None }
+    let lat = std.num.parse_f32(r.lat) ?? 0.0
+    let lon = std.num.parse_f32(r.lon) ?? 0.0
+    if lat < 39.0 || lat > 41.0 || lon > -74.0 || lon < -76.5 { return .None }
+    .Some(((lon + 75.8) * 0.766, 40.335 - lat))
+}
+
+priv fn square(mut c: ui.canvas.Ctx, x: f32, y: f32, size: f32, ink: u32) {
+    c.line(ui.canvas.Pt.new(x - size * 0.5, y), ui.canvas.Pt.new(x + size * 0.5, y), ui.canvas.StrokeStyle { width: size, ink: theme.hue(ink) })
+}
+
+priv fn live_map(mut v: ui.View<Msg>, s: Model, t: theme.Type) {
+    title(mut v, s, t, "live map", TRAINS_PATH)
+    if s.rail.lines.len() == 0u64 { note(mut v, t, "none", "data/rail.txt is missing, so there's no track to draw."); return }
+    let none: Vec<Train> = []
+    let at = s.feed(TRAINS_PATH)
+    let count = if at is .Some(i) { s.feeds[i].trains.len() } else { 0u64 }
+    let seen: u64 = 0
+    if at is .Some(i) { for r in s.feeds[i].trains { if r.spot() is .Some(_) { seen += 1u64 } } }
+    v.row("tools", ui.Box { h: .Fixed(44.0), align: .Center, gap: 10.0 }) { mut v =>
+        theme.chip(mut v, t, "in", "zoom in", false, .Zoom(1.6))
+        theme.chip(mut v, t, "out", "zoom out", false, .Zoom(0.625))
+        theme.chip(mut v, t, "all", "everything", false, .Look(1.0))
+        theme.chip(mut v, t, "mid", "center city", false, .Look(9.0))
+        v.space()
+        let lost: str = if count > seen { ", ${count - seen} with no signal" } else { "" }
+        theme.say(mut v, t, "n", "${seen} on the map${lost}", 12.0, theme.BODY, theme.FAINT)
+    }
+    let vp = v.vp()
+    let w = vp.w - 265.0
+    let h = vp.h - 119.0
+    if w < 80.0 || h < 80.0 { return }
+    let fit = if w / WORLD_W < h / WORLD_H { w / WORLD_W } else { h / WORLD_H }
+    let l = Lens { w, h, cx: s.cx, cy: s.cy, scale: fit * s.zoom }
+    let ground = v.style(ui.Style { bg: .Some(theme.hue(theme.RAIL)), clip_children: true })
+    v.stack("map", ui.Box { w: .Fixed(w), h: .Fixed(h), style: ground }) { mut v =>
+        let size = ui.Size { w, h }
+        for i in 0..s.rail.lines.len() {
+            v.canvas_static("track${i}", size) { mut c =>
+                c.set_clip(ui.Rect.new(0.0, 0.0, w, h))
+                let xs = s.rail.lines[i].xs
+                let ys = s.rail.lines[i].ys
+                let st = ui.canvas.StrokeStyle { width: if s.zoom > 3.0 { 2.5 } else { 1.5 }, ink: theme.hue(0x5a5753u32), caps: 1u32 }
+                for n in 1u64..xs.len() {
+                    let ax = l.x(xs[n - 1u64])
+                    let ay = l.y(ys[n - 1u64])
+                    let bx = l.x(xs[n])
+                    let by = l.y(ys[n])
+                    if (ax < 0.0 && bx < 0.0) || (ay < 0.0 && by < 0.0) || (ax > w && bx > w) || (ay > h && by > h) { continue }
+                    c.line(ui.canvas.Pt.new(ax, ay), ui.canvas.Pt.new(bx, by), st)
+                }
+            }
+        }
+        v.canvas_static("stations", size) { mut c =>
+            for p in s.rail.places {
+                let x = l.x(p.x)
+                let y = l.y(p.y)
+                if !l.sees(x, y) { continue }
+                square(mut c, x, y, if s.zoom > 3.0 { 6.0 } else { 3.5 }, if pinned(s, nice(p.name)) { theme.STRAW } else { theme.DIM })
+            }
+        }
+        let used: Vec<Taken> = []
+        let tags: Vec<Tag> = []
+        if at is .Some(i) {
+            let f = s.feeds[i]
+            v.canvas_static("trains", size) { mut c =>
+                for r in f.trains {
+                    let .Some((wx, wy)) = r.spot() else { continue }
+                    if l.sees(l.x(wx), l.y(wy)) { square(mut c, l.x(wx), l.y(wy), 9.0, if r.late > 0 { theme.RED } else { theme.HEAD }) }
+                }
+            }
+            // Dots claim their space first, so no name covers a train.
+            for r in f.trains {
+                let .Some((wx, wy)) = r.spot() else { continue }
+                used.push(Taken { x: l.x(wx) - 6.0, y: l.y(wy) - 6.0, w: 12.0, h: 12.0 })
+            }
+            for n in 0..f.trains.len() {
+                let r = f.trains[n]
+                let .Some((wx, wy)) = r.spot() else { continue }
+                let x = l.x(wx)
+                let y = l.y(wy)
+                if !l.sees(x, y) { continue }
+                let words: str = if r.late > 0 { "${r.trainno} +${r.late}" } else { r.trainno.clone() }
+                let wide = theme.cells(words).to_f32() * 11.0 * theme.CELL + 6.0
+                let tag = Taken { x: x + 7.0, y: y - 8.0, w: wide, h: 16.0 }
+                let named = x + 7.0 + wide < w && free(used, tag)
+                if named { used.push(tag) }
+                let hit = Taken { x: x - 7.0, y: y - 9.0, w: if named { wide + 14.0 } else { 14.0 }, h: 18.0 }
+                let hot = s.hot == "train${n}"
+                tags.push(Tag { key: "train${n}", at: hit, train: true, id: r.trainno.clone() })
+                v.row("train${n}", ui.Box { w: .Fixed(hit.x + hit.w), h: .Fixed(hit.y + hit.h), pad: ui.Insets { left: hit.x, top: hit.y } }) { mut v =>
+                    theme.press(mut v, "go", "train ${r.trainno} to ${nice(r.dest)}", ui.Box { w: .Fixed(hit.w), h: .Fixed(hit.h) }, false, .Train(r.trainno.clone())) { mut v, near =>
+                        if named {
+                            v.rect("s", ui.Box.fixed(15.0, 1.0))
+                            theme.say(mut v, t, "t", words, 11.0, theme.STRONG, if r.late > 0 { theme.ROSE } else if near || hot { theme.HEAD } else { theme.TEXT })
+                        }
+                    }
+                }
+            }
+        }
+        // Pinned stations first, then the ends of lines, then the rest once there's room.
+        for pass in 0..3u64 {
+            if pass == 2u64 && s.zoom < 2.5 { break }
+            for n in 0..s.rail.places.len() {
+                let p = s.rail.places[n]
+                let x = l.x(p.x)
+                let y = l.y(p.y)
+                if !l.sees(x, y) { continue }
+                let name = nice(p.name)
+                let mine = pinned(s, name)
+                let rank: u64 = if mine { 0u64 } else if ends(s, n) { 1u64 } else { 2u64 }
+                if rank != pass { continue }
+                let wide = theme.cells(name).to_f32() * 10.0 * theme.CELL + 6.0
+                let right = Taken { x: x + 6.0, y: y - 7.0, w: wide, h: 14.0 }
+                let left = Taken { x: x - 6.0 - wide, y: y - 7.0, w: wide, h: 14.0 }
+                let tag = if right.x + wide < w && free(used, right) { right } else if left.x > 0.0 && free(used, left) { left } else { continue }
+                used.push(tag)
+                let hot = s.hot == "stop${n}"
+                tags.push(Tag { key: "stop${n}", at: tag, train: false, id: p.name.clone() })
+                v.row("stop${n}", ui.Box { w: .Fixed(tag.x + tag.w), h: .Fixed(tag.y + tag.h), pad: ui.Insets { left: tag.x, top: tag.y } }) { mut v =>
+                    theme.press(mut v, "go", "${name} station", ui.Box { w: .Fixed(tag.w), h: .Fixed(tag.h) }, false, .Board(p.name.clone())) { mut v, near =>
+                        theme.say(mut v, t, "t", name, 10.0, theme.BODY, if mine { theme.STRAW } else if near || hot { theme.HEAD } else { theme.FAINT })
+                    }
+                }
+            }
+        }
+        // On top of everything, so a drag can start on a label. The labels stay buttons for the keyboard.
+        v.rect("mouse", ui.Box { w: .Fixed(w), h: .Fixed(h) })
+        v.on_input { move e =>
+            let at = under(tags, e.x, e.y)
+            match e.kind {
+                .Down { button, .. } => if button == .Left { .Send(.Grip { x: e.x, y: e.y }) } else { .Pass }
+                .Move => {
+                    if s.grip { .Send(.Pull { x: e.x, y: e.y, scale: l.scale }) }
+                    else {
+                        let key: str = if at is .Some(i) { tags[i].key.clone() } else { "" }
+                        if key == s.hot { .Take } else { .Send(.Hot(move key)) }
+                    }
+                }
+                .Up { .. } => {
+                    if !s.dragged && at is .Some(i) { .Send(if tags[i].train { .Train(tags[i].id.clone()) } else { .Board(tags[i].id.clone()) }) }
+                    else { .Send(.LetGo) }
+                }
+                .Cancel => .Send(.LetGo)
+                .Leave => .Send(.Hot(""))
+                // One click of a wheel is 24 points, about a quarter closer.
+                .Wheel { dy, .. } => .Send(.ZoomAt { by: std.f32.exp(dy * -0.0095), x: e.x - w * 0.5, y: e.y - h * 0.5, fit })
+                _ => .Pass
+            }
+        }
+    }
+}
+
+/// Whether a station is where some line stops.
+priv fn ends(s: Model, place: u64) -> bool {
+    for l in s.rail.lines {
+        let o = l.order[0]
+        if o.len() > 0u64 && (o[0] == place || o[o.len() - 1u64] == place) { return true }
+    }
+    false
+}

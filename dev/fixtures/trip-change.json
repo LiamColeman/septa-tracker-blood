@@ -1,0 +1,16 @@
+[
+ {
+  "orig_train": "5369",
+  "orig_line": "Lansdale/Doylestown",
+  "orig_departure_time": "11:03PM",
+  "orig_arrival_time": "11:41PM",
+  "orig_delay": "On time",
+  "isdirect": "false",
+  "term_train": "8579",
+  "term_line": "Paoli/Thorndale",
+  "term_depart_time": "12:05AM",
+  "term_arrival_time": "12:55AM",
+  "Connection": "Suburban Station",
+  "term_delay": "On time"
+ }
+]

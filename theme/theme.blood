@@ -1,0 +1,386 @@
+/// The Blood look for `pkg/ui` apps: one red on near-black, monospace type, torn ink and
+/// halftone. Every mark is a stroke on a `ui.canvas`; there are no image files.
+/// Works with any app's `Msg`. Call `Type.of` once per draw and pass it down.
+namespace theme
+
+pub const GROUND: u32 = 0x0a0a0au32
+pub const RAIL: u32 = 0x080808u32
+pub const SIDE: u32 = 0x0e0e0du32
+pub const PANEL: u32 = 0x151413u32
+pub const RAISED: u32 = 0x1e1c1au32
+pub const RULE: u32 = 0x262421u32
+pub const HEAD: u32 = 0xf2f2f2u32
+pub const TEXT: u32 = 0xd8d8d6u32
+pub const DIM: u32 = 0x969490u32
+pub const FAINT: u32 = 0x767470u32
+pub const RED: u32 = 0xdc1f3au32
+pub const ROSE: u32 = 0xf0485eu32
+pub const STRAW: u32 = 0xe6c99au32
+
+pub fn hue(hex: u32) -> ui.Color { ui.Color.from_rgb(hex, 1.0) }
+pub fn clear() -> ui.Color { ui.Color.clear() }
+
+/// Four faces: text, its bold, the condensed heading cut and the wordmark.
+pub const BODY: u8 = 16u8
+pub const STRONG: u8 = 17u8
+pub const CAPS: u8 = 18u8
+pub const MARK: u8 = 19u8
+
+/// How wide one character is, as a share of the type size.
+pub const CELL: f32 = 0.6
+
+/// Scales point sizes so a character is `CELL` ems wide whichever font is in use, and
+/// falls back to the system's monospace when ours didn't load.
+@derive(Copy)
+pub struct Type { pub k: f32, pub own: bool }
+
+const RULER: str = "0000000000000000000000000000000000000000000000000000000000000000"
+
+pub fn Type.of<Msg>(mut v: ui.View<Msg>, own: bool) -> Type {
+    let t = Type { k: 1.0, own }
+    let w = v.measure_text(RULER, ui.Font.sized(10.0, t.face(BODY)))
+    // A touch under size, so a rounded advance never spills its box.
+    Type { k: if w > 0.0 { 384.0 / w * 0.997 } else { 1.0 }, own }
+}
+
+pub fn Type.face(t: Type, face: u8) -> u8 { if t.own { face } else { ui.FACE_MONO } }
+
+/// One line of type in a box exactly as wide as its characters.
+pub fn say<Msg>(mut v: ui.View<Msg>, t: Type, key: str, words: str, size: f32, face: u8, ink: u32) {
+    let w = cells(words).to_f32() * size * CELL
+    let st = v.style(ui.Style {
+        font: ui.Font.sized(size * t.k, t.face(face)), color: .Some(hue(ink)), skip_text_measure: true, transition: .Snap
+    })
+    v.text_box(key, words, .Fixed(w), .Fixed(size * 1.5), st)
+}
+
+pub fn fill<Msg>(mut v: ui.View<Msg>, hex: u32) -> ui.StyleId {
+    v.style(ui.Style { bg: .Some(hue(hex)), transition: .Snap })
+}
+
+pub fn rule<Msg>(mut v: ui.View<Msg>, key: str) {
+    let st = fill(mut v, RULE)
+    v.rect(key, ui.Box { h: .Fixed(1.0), style: st })
+}
+
+/// A repeatable roughness in 0..1.
+priv fn rough(a: u64, b: u64) -> f32 {
+    let h = (a * 73u64 + b * 151u64 + (a % 7u64) * (b % 11u64) * 29u64 + 17u64) % 101u64
+    h.to_f32() / 101.0
+}
+
+/// A torn strip of red ink, `w` by `h`, cut a little differently for each `seed`.
+pub fn torn<Msg>(mut v: ui.View<Msg>, key: str, w: f32, h: f32, seed: u64, hex: u32) {
+    v.canvas_static(key, ui.Size { w, h }) { mut c =>
+        let ink = hue(hex)
+        let rows = h.to_u64()
+        for r in 0..rows {
+            let edge: f32 = if r == 0u64 || r + 1u64 == rows { 2.0 } else { 0.0 }
+            let a = rough(r / 2u64, seed) * 2.2 + edge * rough(r, seed + 3u64)
+            let b = rough(r / 2u64, seed + 7u64) * 2.2 + edge * rough(r, seed + 5u64)
+            let y = r.to_f32() + 0.5
+            c.line(ui.canvas.Pt.new(a, y), ui.canvas.Pt.new(w - b, y), ui.canvas.StrokeStyle { width: 1.25, ink })
+        }
+    }
+}
+
+/// Black caps on a torn red strip: the site's highlighter.
+pub fn label<Msg>(mut v: ui.View<Msg>, t: Type, key: str, words: str, size: f32, seed: u64) {
+    let w = cells(words).to_f32() * size * CELL + size * 0.9
+    let h = size * 1.45
+    v.stack(key, ui.Box { w: .Fixed(w), h: .Fixed(h) }) { mut v =>
+        torn(mut v, "ink", w, h, seed, RED)
+        v.row("on", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            say(mut v, t, "t", words, size, STRONG, GROUND)
+        }
+    }
+}
+
+/// The hand-drawn line under a chosen tab.
+pub fn underline<Msg>(mut v: ui.View<Msg>, key: str, w: f32) {
+    v.canvas_static(key, ui.Size { w, h: 5.0 }) { mut c =>
+        let ink = hue(RED)
+        let n = (w / 6.0).to_u64() + 1u64
+        let step = w / n.to_f32()
+        for i in 0..n {
+            let x = i.to_f32() * step
+            let y0 = 2.4 + (rough(i, 3u64) - 0.5) * 0.9
+            let y1 = 2.4 + (rough(i + 1u64, 3u64) - 0.5) * 0.9
+            let st = ui.canvas.StrokeStyle { width: 2.0 + rough(i, 9u64) * 0.9, ink }
+            c.line(ui.canvas.Pt.new(x, y0), ui.canvas.Pt.new(x + step + 0.4, y1), st)
+        }
+    }
+}
+
+/// A meter: hatching for what's left, solid ink for what's there.
+pub fn meter<Msg>(mut v: ui.View<Msg>, key: str, w: f32, h: f32, level: f32) {
+    v.canvas(key, ui.Size { w, h }) { mut c, _ =>
+        let quiet = ui.canvas.StrokeStyle { width: 0.8, ink: hue(0x4a4744u32) }
+        let n = (w / 4.0).to_u64()
+        for i in 0..n {
+            let x = i.to_f32() * 4.0
+            let run = if x + h > w { w - x } else { h }
+            c.line(ui.canvas.Pt.new(x, h), ui.canvas.Pt.new(x + run, h - run), quiet)
+        }
+        if level > 0.02 {
+            let ink = ui.canvas.StrokeStyle { width: h, ink: hue(RED) }
+            c.line(ui.canvas.Pt.new(0.0, h * 0.5), ui.canvas.Pt.new(w * level, h * 0.5), ink)
+        }
+    }
+}
+
+priv fn unit(x: f32) -> f32 { ui.clamp01(x) }
+
+/// Light on body `kind` at `(x, y)` in -1..1. Zero is empty space.
+priv fn shade(kind: u64, seed: u64, x: f32, y: f32) -> f32 {
+    let (nx, ny, nz): (f32, f32, f32) = match kind {
+        // A ringed planet.
+        1 => {
+            let r = std.f32.sqrt(x * x + y * y)
+            let tilt = y * 0.92 + x * 0.38
+            let along = x * 0.92 - y * 0.38
+            let ring = std.f32.sqrt(along * along + tilt * tilt * 9.0)
+            if r < 0.60 && !(tilt > 0.0 && ring > 0.74 && ring < 0.98) {
+                let sx = x / 0.62
+                let sy = y / 0.62
+                (sx, sy, std.f32.sqrt(1.0 - sx * sx - sy * sy))
+            } else if ring > 0.74 && ring < 0.99 { return 0.62 } else { return 0.0 }
+        }
+        // A drop.
+        2 => {
+            if y > -0.12 {
+                let bx = x / 0.68
+                let by = (y - 0.27) / 0.68
+                let d = bx * bx + by * by
+                if d >= 0.98 { return 0.0 }
+                (bx, by, std.f32.sqrt(1.0 - d))
+            } else {
+                let tall = (y + 1.0) / 0.88
+                if tall <= 0.0 { return 0.0 }
+                let half = 0.57 * tall * (0.80 + 0.20 * tall)
+                let bx = x / half
+                if bx * bx >= 1.0 { return 0.0 }
+                (bx * 0.84, -0.5, std.f32.sqrt(1.0 - bx * bx) * 0.84)
+            }
+        }
+        // A torus.
+        3 => {
+            let r = std.f32.sqrt(x * x + y * y)
+            let across = (r - 0.62) / 0.34
+            if across * across >= 0.96 || r < 0.01 { return 0.0 }
+            (x * across / r, y * across / r, std.f32.sqrt(1.0 - across * across))
+        }
+        _ => {
+            let d = x * x + y * y
+            if d >= 0.94 { return 0.0 }
+            (x, y, std.f32.sqrt(1.0 - d))
+        }
+    }
+    let lit = unit((0.12 - 0.56 * nx - 0.58 * ny + 0.59 * nz) / 1.12)
+    let shine = unit(0.89 * nz - 0.33 * ny - 0.32 * nx)
+    let gloss = shine * shine * shine * shine * shine * shine * shine * shine
+    let tone = 0.07 + 0.72 * lit * (0.30 + 0.70 * lit) + 0.24 * gloss
+    // Craters and bands, placed by seed, keep the plain planets apart.
+    if kind == 0u64 {
+        for i in 0..3u64 {
+            let cx = rough(seed, i) * 1.1 - 0.55
+            let cy = rough(seed + 5u64, i) * 1.1 - 0.55
+            let size = 0.14 + 0.13 * rough(seed, i + 9u64)
+            let d = std.f32.sqrt((x - cx) * (x - cx) + (y - cy) * (y - cy))
+            if d < size { return tone * 0.30 }
+            if d < size + 0.10 { return unit(tone * 1.25) }
+        }
+    }
+    if kind == 4u64 {
+        let wave = std.f32.sin((y + 0.25 * x) * 9.0 + rough(seed, 2u64) * 6.0)
+        if wave > 0.35 { return tone * 0.35 }
+    }
+    unit(tone)
+}
+
+/// Prints a body in square dots whose size follows the light.
+pub fn planet<Msg>(mut v: ui.View<Msg>, key: str, size: f32, seed: u64, asleep: bool) {
+    let kinds: [u64; 12] = [2u64, 0u64, 1u64, 3u64, 4u64, 0u64, 2u64, 4u64, 1u64, 3u64, 0u64, 4u64]
+    let reds: [bool; 12] = [true, false, false, true, false, false, true, false, true, false, false, true]
+    body(mut v, key, size, kinds[seed % 12u64], seed, reds[seed % 12u64], asleep)
+}
+
+pub fn body<Msg>(mut v: ui.View<Msg>, key: str, size: f32, kind: u64, seed: u64, red: bool, asleep: bool) {
+    v.canvas_static(key, ui.Size { w: size, h: size }) { mut c =>
+        let n: u64 = if size > 30.0 { 17u64 } else { 14u64 }
+        let pitch = size / n.to_f32()
+        for r in 0..n {
+            for q in 0..n {
+                let shift: f32 = if r % 2u64 == 0u64 { 0.25 } else { 0.75 }
+                let px = (q.to_f32() + shift) * pitch
+                let py = (r.to_f32() + 0.5) * pitch
+                let tone = shade(kind, seed, px / size * 2.0 - 1.0, py / size * 2.0 - 1.0)
+                if tone > 0.05 {
+                    let half = pitch * 0.47 * std.f32.sqrt(tone)
+                    let hex: u32 = if asleep { 0x5a5753u32 }
+                        else if red { if tone > 0.86 { 0xffb3bcu32 } else if tone > 0.55 { 0xf0384fu32 } else { 0xb8182fu32 } }
+                        else if tone > 0.75 { 0xf4f2eeu32 } else if tone > 0.4 { 0xc2bfb9u32 } else { 0x85827cu32 }
+                    c.line(ui.canvas.Pt.new(px - half, py), ui.canvas.Pt.new(px + half, py),
+                        ui.canvas.StrokeStyle { width: half * 2.0, ink: hue(hex) })
+                }
+            }
+        }
+    }
+}
+
+/// How many cells `s` takes: its characters, not its bytes.
+pub fn cells(s: str) -> u64 {
+    let n: u64 = 0
+    for i in 0..s.len() { if s.byte(i) & 0xC0u8 != 0x80u8 { n += 1u64 } }
+    n
+}
+
+/// The byte where cell `n` starts, or the end.
+priv fn byte_at(s: str, n: u64) -> u64 {
+    let seen: u64 = 0
+    for i in 0..s.len() {
+        if s.byte(i) & 0xC0u8 != 0x80u8 {
+            if seen == n { return i }
+            seen += 1u64
+        }
+    }
+    s.len()
+}
+
+/// `s` cut to `n` cells, with an ellipsis when something was cut.
+pub fn fit(s: str, n: u64) -> str {
+    if cells(s) <= n { return s.clone() }
+    if n == 0u64 { return "" }
+    let out: str = ""
+    out.push(s[0u64..byte_at(s, n - 1u64)])
+    out.push("…")
+    out
+}
+
+/// Something to press: a clear button under `face`, which learns if the pointer is near.
+@inline
+pub fn press<Msg>(mut v: ui.View<Msg>, key: str, name: str, b: ui.Box, on: bool, move msg: Msg, face: (mut ui.View<Msg>, bool) -> ()) {
+    v.stack(key, b) { mut v =>
+        let near = v.is_hovered(v.scope_id().child("b"))
+        let st = v.style(ui.Style { bg: .Some(clear()), color: .Some(clear()), radius: 2.0 })
+        v.button_box("b", name, .Fill, .Fill, st, move msg)
+        if on { v.describe(ui.SELECTABLE | ui.SELECTED, "") }
+        v.row("f", ui.Box { h: .Fill, align: .Center }) { mut v =>
+            v.decorative()
+            face(mut v, near)
+        }
+    }
+}
+
+/// A word you can press. Red, or dim until you're near it.
+pub fn link<Msg>(mut v: ui.View<Msg>, t: Type, key: str, words: str, name: str, size: f32, red: bool, move msg: Msg) {
+    let w = cells(words).to_f32() * size * CELL + 12.0
+    press(mut v, key, name, ui.Box { w: .Fixed(w), h: .Fixed(28.0) }, false, move msg) { mut v, near =>
+        v.rect("in", ui.Box.fixed(6.0, 1.0))
+        let ink = if red { if near { HEAD } else { ROSE } } else if near { HEAD } else { DIM }
+        say(mut v, t, "t", words, size, BODY, ink)
+    }
+}
+
+/// Caps with a line under them, torn and red when chosen.
+pub fn tab<Msg>(mut v: ui.View<Msg>, t: Type, key: str, words: str, on: bool, move msg: Msg) {
+    let w = cells(words).to_f32() * 13.0 * CELL
+    press(mut v, key, words, ui.Box { w: .Fixed(w), h: .Fixed(32.0) }, on, move msg) { mut v, near =>
+        v.col("c", ui.Box { h: .Fill, justify: .Center, gap: 1.0 }) { mut v =>
+            v.rect("up", ui.Box.fixed(1.0, 5.0))
+            say(mut v, t, "t", words, 13.0, BODY, if on || near { HEAD } else { DIM })
+            if on { underline(mut v, "u", w) } else {
+                let st = fill(mut v, if near { FAINT } else { 0x3a3835u32 })
+                v.rect("pad", ui.Box.fixed(1.0, 1.0))
+                v.rect("u", ui.Box { h: .Fixed(1.0), style: st })
+                v.rect("low", ui.Box.fixed(1.0, 2.0))
+            }
+        }
+    }
+}
+
+pub fn heading<Msg>(mut v: ui.View<Msg>, t: Type, key: str, words: str, count: Option<u64>) {
+    v.row(key, ui.Box { h: .Fixed(30.0), align: .Center, gap: 7.0, pad: ui.Insets { left: 14.0, top: 8.0 } }) { mut v =>
+        say(mut v, t, "t", std.text.ascii_upper_str(words), 13.0, CAPS, DIM)
+        if count is .Some(n) { say(mut v, t, "n", "[${n}]", 12.0, BODY, FAINT) }
+    }
+}
+
+/// The app's name, big and red.
+pub fn wordmark<Msg>(mut v: ui.View<Msg>, t: Type, key: str, words: str, size: f32) {
+    let st = v.style(ui.Style { font: ui.Font.sized(size, t.face(MARK)), color: .Some(hue(RED)), skip_text_measure: true })
+    v.text_box(key, std.text.ascii_upper_str(words), .Fixed(cells(words).to_f32() * size * 0.66), .Fixed(size * 1.5), st)
+}
+
+/// A small bordered toggle, red when `on`.
+pub fn chip<Msg>(mut v: ui.View<Msg>, t: Type, key: str, words: str, on: bool, move msg: Msg) {
+    let w = cells(words).to_f32() * 12.0 * CELL + 16.0
+    press(mut v, key, words, ui.Box { w: .Fixed(w), h: .Fixed(24.0) }, on, move msg) { mut v, near =>
+        let st = v.style(ui.Style {
+            border_w: 1.0, border: .Some(hue(if on { RED } else if near { FAINT } else { RULE }))
+            bg: .Some(hue(if on { 0x260d11u32 } else { PANEL })), transition: .Snap
+        })
+        v.row("c", ui.Box { h: .Fill, align: .Center, justify: .Center, style: st }) { mut v =>
+            say(mut v, t, "t", words, 12.0, BODY, if on { 0xff8a98u32 } else { DIM })
+        }
+    }
+}
+
+/// The one loud button on a screen: black words on torn red.
+pub fn action<Msg>(mut v: ui.View<Msg>, t: Type, key: str, words: str, move msg: Msg) {
+    let w = cells(words).to_f32() * 14.0 * CELL + 28.0
+    press(mut v, key, words, ui.Box { w: .Fixed(w), h: .Fixed(34.0) }, false, move msg) { mut v, near =>
+        v.stack("s", ui.Box { h: .Fill }) { mut v =>
+            torn(mut v, if near { "hot" } else { "ink" }, w, 34.0, 21u64, if near { ROSE } else { RED })
+            v.row("on", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                say(mut v, t, "t", std.text.ascii_upper_str(words), 14.0, STRONG, GROUND)
+            }
+        }
+    }
+}
+
+/// A row in a list or nav: marker, name, and an optional count on the right.
+pub fn item<Msg>(mut v: ui.View<Msg>, t: Type, key: str, words: str, on: bool, count: u64, move msg: Msg) {
+    press(mut v, key, words, ui.Box { h: .Fixed(30.0) }, on, move msg) { mut v, near =>
+        let bg = v.style(ui.Style { bg: .Some(if on { hue(RAISED) } else if near { hue(PANEL) } else { clear() }), transition: .Snap })
+        v.row("r", ui.Box { h: .Fill, align: .Center, gap: 8.0, pad: ui.Insets { left: 14.0, right: 14.0 }, style: bg }) { mut v =>
+            say(mut v, t, "m", if on { "▸" } else { " " }, 14.0, BODY, RED)
+            say(mut v, t, "t", words, 14.0, BODY, if on || near { HEAD } else { DIM })
+            v.space()
+            if count > 0u64 { say(mut v, t, "n", "${count}", 12.0, BODY, ROSE) }
+        }
+    }
+}
+
+/// Style for `v.field`, centred in a field `h` tall. Pass whether the value is empty, so
+/// the hint is dim and typing is bright.
+pub fn field_style<Msg>(mut v: ui.View<Msg>, t: Type, h: f32, empty: bool) -> ui.StyleId {
+    v.style(ui.Style {
+        bg: .Some(clear()), hover_bg: .Some(clear()), pressed_bg: .Some(clear())
+        font: ui.Font.sized(14.0 * t.k, t.face(BODY)), color: .Some(hue(if empty { FAINT } else { HEAD }))
+        pad: ui.Insets.xy(8.0, (h - 20.0) * 0.5), transition: .Snap
+    })
+}
+
+/// Finds `fonts/` beside the program, or in the folder it was started from.
+priv fn font_dirs() -> Vec<str> needs { std.os.Libc } {
+    let dirs: Vec<str> = ["fonts"]
+    let me: str = try { std.os.self_path()? } catch { std.os.Errno { .. } => "" }
+    let home: str = std.path.parent_in(std.path.host_flavor(), me) ?? ""
+    if !home.is_empty() { dirs.push(std.path.join(home, "fonts")) }
+    dirs
+}
+
+/// Registers the bundled fonts. True when all four loaded; otherwise the app uses the
+/// system's monospace, and `Type.of` keeps the layout right either way.
+pub fn load_type(mut sh: ui.Window) -> bool needs { ui.WindowHost, std.os.Libc } {
+    let dirs = font_dirs()
+    let faces: [(u8, str); 4] = [(BODY, "mono.ttf"), (STRONG, "bold.ttf"), (CAPS, "caps.ttf"), (MARK, "mark.ttf")]
+    let loaded: u64 = 0
+    for i in 0..4u64 {
+        let (slot, file) = faces[i]
+        for d in dirs { if sh.font(slot, std.path.join(d, file), 0u8) { loaded += 1u64; break } }
+    }
+    loaded == 4u64
+}
+

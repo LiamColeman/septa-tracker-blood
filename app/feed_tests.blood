@@ -1,0 +1,107 @@
+namespace septa
+
+test "every time format SEPTA uses reads the same" {
+    assert minutes("11:03PM") == .Some(1383u64)
+    assert minutes("11:03 pm") == .Some(1383u64)
+    assert minutes("2026-12-25 23:03:00.000") == .Some(1383u64)
+    assert minutes("12:05AM") == .Some(5u64)
+    assert minutes("12:30PM") == .Some(750u64)
+    assert minutes("9:30PM") == .Some(1290u64)
+    assert minutes("na") == .None
+    assert clock(5u64) == "12:05 am"
+    assert clock(750u64) == "12:30 pm"
+}
+
+test "waits cross midnight and end once a train has gone" {
+    assert until(5u64, 1435u64) == .Some(10u64)
+    assert until(1380u64, 1383u64) == .None
+    assert say_wait(.Some(97u64)) == "in 1h 37m"
+}
+
+test "delays" {
+    assert late_by("On time") == .Some(0u64)
+    assert late_by("On Time") == .Some(0u64)
+    assert late_by("2 mins") == .Some(2u64)
+    assert late_by("Suspended") == .None
+    assert late_by("999 min") == .None
+}
+
+test "a board splits by direction and survives nulls" {
+    let f = Feed { path: "x" }
+    assert f.read(.Board, r#"{"A Departures: now": [{"Northbound": [{"train_id": "1", "track_change": null, "next_station": null, "status": "On Time"}]}, {"Southbound": []}]}"#)
+    assert f.north.len() == 1u64
+    assert f.south.len() == 0u64
+}
+
+test "a bad answer keeps the last good one" {
+    let f = Feed { path: "x" }
+    assert f.read(.Trip, r#"[{"orig_train": "5369", "orig_departure_time": "11:03PM", "isdirect": "true"}]"#)
+    assert !f.read(.Trip, r#"{"error": "nope"}"#)
+    assert !f.read(.Trip, "<html>down</html>")
+    assert f.rides.len() == 1u64
+}
+
+test "notices lose their markup" {
+    assert plain("<h3 class=\"x\">Special</h3><p>On <a href=\"#\">Christmas</a> &amp; after</p>") == "Special\nOn Christmas & after"
+}
+
+test "pins survive a save, and the usual spelling finds a station" {
+    let s = Model { trips: [Trip { from: "Lansdale", to: "Suburban Station" }], stops: ["Ambler", "Paoli"] }
+    let text = pins_text(s.trips, s.stops)
+    let b = Model {}
+    assert b.trips.is_empty() && b.stops.is_empty()
+    read_pins(mut b, text)
+    assert b.trips.len() == 1u64
+    assert b.trips[0].from == "Lansdale"
+    assert b.stops.len() == 2u64
+    assert matches("wayne junc") == ["Wayne Jct"]
+}
+
+test "picking both ends pins a trip once" {
+    let s = Model {}
+    update(mut s, .Choose(.From))
+    update(mut s, .Pick("Ambler"))
+    update(mut s, .Pick("Paoli"))
+    assert s.trips.len() == 1u64
+    assert s.page == .Trips
+    update(mut s, .Choose(.From))
+    update(mut s, .Pick("Ambler"))
+    update(mut s, .Pick("Paoli"))
+    assert s.trips.len() == 1u64
+}
+
+test "yesterday's times don't pass for tonight's" {
+    let s = Model { now: 100_000, trips: [Trip { from: "Lansdale", to: "Suburban Station" }] }
+    let _ = due(mut s)
+    let path = trip_path("Lansdale", "Suburban Station")
+    let i = s.feed(path) ?? 99u64
+    land(mut s, Reply { kind: .Trip, path: path.clone(), body: r#"[{"orig_train": "5369", "orig_departure_time": "11:03PM"}]"#, at: 99_000, live: false })
+    assert s.feeds[i].rides.len() == 1u64
+    s.now = 120_000
+    let _ = due(mut s)
+    assert s.feeds[i].rides.len() == 0u64
+}
+
+test "alerts narrow to the lines you pick, and back" {
+    let s = Model {}
+    assert s.shows("Airport") && s.shows("Trenton")
+    update(mut s, .Only("Airport"))
+    assert s.shows("Airport") && !s.shows("Trenton")
+    update(mut s, .Only("Trenton"))
+    assert s.shows("Airport") && s.shows("Trenton") && !s.shows("Cynwyd")
+    update(mut s, .Only("Airport"))
+    assert !s.shows("Airport") && s.shows("Trenton")
+    update(mut s, .Only("Trenton"))
+    assert s.shows("Airport")
+    update(mut s, .Only("Cynwyd"))
+    update(mut s, .AllLines)
+    assert s.shows("Airport") && s.only.is_empty()
+}
+
+test "a board with no trains left is empty, not broken" {
+    let f = Feed { path: "x" }
+    assert f.read(.Board, r#"{"Lansdale Departures: December 26, 2026, 4:55 am":[[],[]]}"#)
+    assert f.north.len() == 0u64 && f.south.len() == 0u64
+    assert f.read(.Board, r#"{"X":[{"Northbound":[{"train_id":"9586"}]},[]]}"#)
+    assert f.north.len() == 1u64 && f.south.len() == 0u64
+}

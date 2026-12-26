@@ -1,0 +1,154 @@
+/// SEPTA's published timetable and track shapes, read from `data/rail.txt`.
+/// `dev/schedule.blood` makes that file from the schedule SEPTA releases every few months.
+namespace septa
+
+/// A station, placed on the map. One unit is a degree of latitude; `y` grows southward.
+pub struct Place { pub name: str, pub x: f32, pub y: f32 }
+
+pub struct Line {
+    pub code: str
+    pub name: str
+    /// Where each direction heads.
+    pub ways: Vec<str>
+    pub xs: Vec<f32> = []
+    pub ys: Vec<f32> = []
+    /// Stations in order, one list for each direction.
+    pub order: Vec<Vec<u64>> = [[], []]
+}
+
+pub struct Service { pub id: str, pub days: str, pub from: i64, pub to: i64 }
+pub struct Except { pub service: u64, pub date: i64, pub runs: bool }
+
+/// One train on one kind of day. Minutes run past 1440 after midnight.
+pub struct Run { pub line: u64, pub service: u64, pub train: str, pub way: u64, pub stops: Vec<u64>, pub mins: Vec<u64> }
+
+pub struct Rail {
+    pub from: i64 = 0
+    pub to: i64 = 0
+    pub places: Vec<Place> = []
+    pub lines: Vec<Line> = []
+    pub services: Vec<Service> = []
+    pub excepts: Vec<Except> = []
+    pub runs: Vec<Run> = []
+}
+
+/// The size of the whole system in map units.
+pub const WORLD_W: f32 = 0.83
+pub const WORLD_H: f32 = 0.70
+
+priv fn int(s: str) -> i64 { std.num.parse_i64(s) ?? 0 }
+priv fn east(micro: i64) -> f32 { (micro + 75_800_000).to_f32() / 1_000_000.0 * 0.766 }
+priv fn south(micro: i64) -> f32 { (40_335_000 - micro).to_f32() / 1_000_000.0 }
+
+pub fn Rail.read(text: str) -> Rail {
+    let r = Rail {}
+    let place: Map<str, u64> = Map.new()
+    let line: Map<str, u64> = Map.new()
+    let service: Map<str, u64> = Map.new()
+    for row in text.lines() {
+        let c = row.split("|")
+        let n = c.len()
+        if n < 4u64 { continue }
+        if c[0] == "v" { r.from = int(c[1]); r.to = int(c[2]) }
+        if c[0] == "s" && n == 5u64 {
+            place.insert(c[1].clone(), r.places.len())
+            r.places.push(Place { name: c[4].clone(), x: east(int(c[3])), y: south(int(c[2])) })
+        }
+        if c[0] == "l" && n == 5u64 {
+            line.insert(c[1].clone(), r.lines.len())
+            r.lines.push(Line { code: c[1].clone(), name: c[2].clone(), ways: [c[3].clone(), c[4].clone()] })
+        }
+        if c[0] == "p" {
+            let at = line.lookup_str(c[1]) ?? { continue }
+            for pair in c[3].split(" ") {
+                let p = pair.split(",")
+                if p.len() == 2u64 { r.lines[at].ys.push(south(int(p[0]))); r.lines[at].xs.push(east(int(p[1]))) }
+            }
+        }
+        if c[0] == "o" {
+            let at = line.lookup_str(c[1]) ?? { continue }
+            let way: u64 = if c[2] == "1" { 1u64 } else { 0u64 }
+            for id in c[3].split(" ") { if place.lookup_str(id) is .Some(p) { r.lines[at].order[way].push(p) } }
+        }
+        if c[0] == "c" && n == 5u64 {
+            service.insert(c[1].clone(), r.services.len())
+            r.services.push(Service { id: c[1].clone(), days: c[2].clone(), from: int(c[3]), to: int(c[4]) })
+        }
+        if c[0] == "x" {
+            let at = service.lookup_str(c[1]) ?? { continue }
+            r.excepts.push(Except { service: at, date: int(c[2]), runs: c[3] == "1" })
+        }
+        if c[0] == "t" && n == 6u64 {
+            let at = line.lookup_str(c[1]) ?? { continue }
+            let day = service.lookup_str(c[2]) ?? { continue }
+            let run = Run { line: at, service: day, train: c[3].clone(), way: if c[4] == "1" { 1u64 } else { 0u64 }, stops: [], mins: [] }
+            for hop in c[5].split(" ") {
+                let h = hop.split(":")
+                if h.len() != 2u64 { continue }
+                if place.lookup_str(h[0]) is .Some(p) { run.stops.push(p); run.mins.push(std.num.parse_u64(h[1]) ?? 0u64) }
+            }
+            if run.stops.len() > 0u64 { r.runs.push(move run) }
+        }
+    }
+    r
+}
+
+/// 20261225 for a day counted from 1970.
+pub fn ymd(day: i64) -> i64 {
+    let d = std.time.civil_from_days(day)
+    d.year.to_i64() * 10000 + d.month.to_i64() * 100 + d.day.to_i64()
+}
+
+/// 0 for Monday.
+pub fn weekday(day: i64) -> u64 { ((day + 3) % 7).to_u64() }
+
+pub fn Rail.active(r: Rail, service: u64, day: i64) -> bool {
+    let date = ymd(day)
+    for e in r.excepts { if e.service == service && e.date == date { return e.runs } }
+    let s = r.services[service]
+    date >= s.from && date <= s.to && s.days.len() == 7u64 && s.days.byte(weekday(day)) == 49u8
+}
+
+pub fn Run.at(r: Run, place: u64) -> Option<u64> {
+    for i in 0..r.stops.len() { if r.stops[i] == place { return .Some(r.mins[i]) } }
+    .None
+}
+
+/// The trains on one line, one way, one day, in the order they pass Suburban.
+pub fn Rail.day(r: Rail, line: u64, way: u64, day: i64) -> Vec<u64> {
+    let on: Vec<bool> = []
+    for i in 0..r.services.len() { on.push(r.active(i, day)) }
+    let hub: u64 = 9999
+    for i in 0..r.places.len() { if r.places[i].name == "Suburban Station" { hub = i } }
+    // Sorted as time * 10000 + index.
+    let keys: Vec<u64> = []
+    for i in 0..r.runs.len() {
+        let t = r.runs[i]
+        if t.line == line && t.way == way && on[t.service] { keys.push((t.at(hub) ?? t.mins[0]) * 10000u64 + i) }
+    }
+    std.slice.sort_u64(mut keys)
+    let out: Vec<u64> = []
+    for k in keys { out.push(k % 10000u64) }
+    out
+}
+
+/// The first of `runs` still going at `now`, so the table opens on trains you can catch.
+pub fn Rail.next(r: Rail, runs: Vec<u64>, now: u64) -> u64 {
+    for i in 0..runs.len() {
+        let m = r.runs[runs[i]].mins
+        if m[m.len() - 1u64] >= now { return i }
+    }
+    0u64
+}
+
+/// Finds `data/rail.txt` beside the program, or in the folder it was started from.
+pub fn load_rail() -> Rail needs { std.sys.Fs, std.os.Libc } {
+    let me: str = try { std.os.self_path()? } catch { std.os.Errno { .. } => "" }
+    let home: str = std.path.parent_in(std.path.host_flavor(), me) ?? ""
+    let spots: Vec<str> = [std.path.join(home, "data/rail.txt"), "data/rail.txt"]
+    for spot in spots {
+        let text: str = try { std.sys.Fs.read_text(spot)? } catch { std.sys.IoError { .. } => "", std.Malformed { .. } => "" }
+        if !text.is_empty() { return Rail.read(text) }
+    }
+    Rail {}
+}

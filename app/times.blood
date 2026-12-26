@@ -1,0 +1,88 @@
+/// Line timetables: a station down each row, a train down each column.
+namespace septa
+
+const DAYS: [str; 7] = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+const COLUMN: f32 = 68.0
+
+/// "fri 25", or "today".
+priv fn say_day(day: i64, ahead: i64) -> str {
+    if ahead == 0 { return "today" }
+    "${DAYS[weekday(day)]} ${ymd(day) % 100}"
+}
+
+priv fn times(mut v: ui.View<Msg>, s: Model, t: theme.Type) {
+    title(mut v, s, t, "timetables", "")
+    if s.line >= s.rail.lines.len() { note(mut v, t, "none", "data/rail.txt is missing, so there are no timetables."); return }
+    let line = s.rail.lines[s.line]
+    let wide = v.vp().w - 265.0
+    let names: Vec<str> = []
+    for l in s.rail.lines { names.push(l.name.clone()) }
+    let rows = chip_rows(names, wide)
+    for r in 0..rows.len() {
+        let (from, to) = rows[r]
+        v.row("lines${r}", ui.Box { h: .Fixed(36.0), align: .Center, gap: 8.0 }) { mut v =>
+            for n in from..to { theme.chip(mut v, t, "l${n}", names[n], n == s.line, .Line(n)) }
+        }
+    }
+    theme.rule(mut v, "r1")
+    v.row("ways", ui.Box { h: .Fixed(42.0), align: .Center, gap: 8.0 }) { mut v =>
+        for n in 0..2u64 { theme.chip(mut v, t, "w${n}", "to ${line.ways[n]}", n == s.way, .Way(n)) }
+    }
+    v.row("days", ui.Box { h: .Fixed(36.0), align: .Center, gap: 8.0 }) { mut v =>
+        for n in 0..7u64 { theme.chip(mut v, t, "d${n}", say_day(s.today + n.to_i64(), n.to_i64()), n.to_i64() == s.ahead, .Day(n.to_i64())) }
+    }
+    let day = s.today + s.ahead
+    if ymd(day) < s.rail.from || ymd(day) > s.rail.to { note(mut v, t, "old", "this timetable doesn't cover that day. the readme says how to get a new one."); return }
+    let runs = s.rail.day(s.line, s.way, day)
+    if runs.len() == 0u64 { note(mut v, t, "none", "no trains on this line that day."); return }
+    let fits = ((wide - 214.0) / COLUMN).to_u64()
+    let cols = if fits < 2u64 { 2u64 } else { fits }
+    let first = s.slide ?? (if s.ahead == 0 { s.rail.next(runs, s.day_mins) } else { 0u64 })
+    if first >= runs.len() { first = runs.len() - 1u64 }
+    if runs.len() > cols && first + cols > runs.len() { first = runs.len() - cols }
+    if runs.len() <= cols { first = 0u64 }
+    let last = if first + cols < runs.len() { first + cols } else { runs.len() }
+    v.row("move", ui.Box { h: .Fixed(40.0), align: .Center, gap: 12.0 }) { mut v =>
+        theme.say(mut v, t, "n", "trains ${first + 1u64} to ${last} of ${runs.len()}", 12.0, theme.BODY, theme.DIM)
+        v.space()
+        if first > 0u64 { theme.link(mut v, t, "back", "earlier", "earlier trains", 13.0, false, .Slide(if first > cols { first - cols } else { 0u64 })) }
+        if last < runs.len() { theme.link(mut v, t, "on", "later", "later trains", 13.0, false, .Slide(last)) }
+    }
+    v.row("head", ui.Box { h: .Fixed(30.0), align: .Center }) { mut v =>
+        v.row("name", ui.Box { w: .Fixed(214.0), h: .Fill, align: .Center }) { mut v => theme.say(mut v, t, "t", "train", 12.0, theme.BODY, theme.FAINT) }
+        for c in first..last {
+            let id = s.rail.runs[runs[c]].train
+            v.row("c${c}", ui.Box { w: .Fixed(COLUMN), h: .Fill, align: .Center }) { mut v =>
+                // The live feed only knows today's trains.
+                if s.ahead == 0 { theme.link(mut v, t, "go", id, "train ${id}", 12.0, false, .Train(id.clone())) }
+                else { theme.say(mut v, t, "t", id, 12.0, theme.BODY, theme.DIM) }
+            }
+        }
+    }
+    theme.rule(mut v, "r2")
+    let order = line.order[s.way]
+    for n in 0..order.len() {
+        let place = order[n]
+        let served = false
+        for r in runs { if s.rail.runs[r].at(place) is .Some(_) { served = true } }
+        if !served { continue }
+        let name = nice(s.rail.places[place].name)
+        let mine = pinned(s, name)
+        let bg = theme.fill(mut v, if mine { theme.RAISED } else { theme.GROUND })
+        v.row("s${n}", ui.Box { h: .Fixed(27.0), align: .Center, style: bg }) { mut v =>
+            v.row("name", ui.Box { w: .Fixed(214.0), h: .Fill, align: .Center, gap: 6.0 }) { mut v =>
+                theme.say(mut v, t, "m", if mine { "▸" } else { " " }, 12.0, theme.BODY, theme.RED)
+                theme.say(mut v, t, "t", theme.fit(name, 23u64), 13.0, if mine { theme.STRONG } else { theme.BODY }, theme.HEAD)
+            }
+            for c in first..last {
+                let when = s.rail.runs[runs[c]].at(place)
+                let gone = if when is .Some(m) { s.ahead == 0 && m < s.day_mins } else { true }
+                let words: str = if when is .Some(m) { clock(m) } else { "-" }
+                v.row("c${c}", ui.Box { w: .Fixed(COLUMN), h: .Fill, align: .Center }) { mut v =>
+                    theme.say(mut v, t, "t", words, 12.0, theme.BODY, if gone { theme.FAINT } else { theme.TEXT })
+                }
+            }
+        }
+    }
+    note(mut v, t, "plan", "planned times. for delays, open the train or your trip.")
+}

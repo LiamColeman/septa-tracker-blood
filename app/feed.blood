@@ -1,0 +1,220 @@
+/// SEPTA's feeds: what to ask for, how to read the answers, and how to say the times.
+namespace septa
+
+@derive(Copy, Eq)
+pub enum Kind { Trip, Board, Trains, Train, Alerts }
+
+/// One thing to fetch. `path` is everything after `/api/` and doubles as its key.
+@derive(Eq)
+pub struct Ask { pub kind: Kind, pub path: str }
+
+/// What came back. `at` is when SEPTA actually sent it, so an old copy says so.
+pub struct Reply { pub kind: Kind, pub path: str, pub body: str, pub at: i64, pub live: bool }
+
+@derive(std.Json)
+pub struct Ride {
+    pub orig_train: str = ""
+    pub orig_line: str = ""
+    pub orig_departure_time: str = ""
+    pub orig_arrival_time: str = ""
+    pub orig_delay: str = ""
+    pub isdirect: str = "true"
+    pub term_train: str = ""
+    pub term_line: str = ""
+    pub term_depart_time: str = ""
+    pub term_arrival_time: str = ""
+    @std.Json(rename: "Connection") pub change_at: str = ""
+    pub term_delay: str = ""
+}
+
+@derive(std.Json)
+pub struct Call {
+    pub train_id: str = ""
+    pub destination: Option<str> = .None
+    pub line: Option<str> = .None
+    pub status: Option<str> = .None
+    pub service_type: Option<str> = .None
+    pub next_station: Option<str> = .None
+    pub depart_time: Option<str> = .None
+    pub track: Option<str> = .None
+    pub track_change: Option<str> = .None
+    pub platform: Option<str> = .None
+}
+
+@derive(std.Json)
+pub struct Train {
+    pub lat: str = ""
+    pub lon: str = ""
+    pub trainno: str = ""
+    pub service: str = ""
+    pub dest: str = ""
+    pub currentstop: str = ""
+    pub nextstop: str = ""
+    pub line: str = ""
+    pub late: i64 = 0
+    @std.Json(rename: "TRACK") pub track: str = ""
+}
+
+@derive(std.Json)
+pub struct Stop { pub station: str = "", pub sched_tm: str = "", pub est_tm: str = "", pub act_tm: str = "" }
+
+@derive(std.Json)
+pub struct Alert {
+    pub route_id: str = ""
+    pub route_name: str = ""
+    pub mode: str = ""
+    pub issuspended: str = ""
+    pub isdelays: str = ""
+    pub alert: str = ""
+    pub advisory: str = ""
+}
+
+/// The last good answer for one path, and how the latest try went.
+pub struct Feed {
+    pub path: str
+    pub asked: i64 = 0
+    pub at: i64 = 0
+    pub live: bool = true
+    pub waiting: bool = false
+    pub rides: Vec<Ride> = []
+    pub north: Vec<Call> = []
+    pub south: Vec<Call> = []
+    pub trains: Vec<Train> = []
+    pub stops: Vec<Stop> = []
+    pub alerts: Vec<Alert> = []
+}
+
+priv fn spaced(s: str) -> str { s.replace(" ", "%20") }
+
+pub fn trip_path(from: str, to: str) -> str { "NextToArrive/index.php?req1=${spaced(from)}&req2=${spaced(to)}&req3=6" }
+pub fn board_path(stop: str) -> str { "Arrivals/index.php?station=${spaced(stop)}&results=10" }
+pub fn train_path(id: str) -> str { "RRSchedules/index.php?req1=${spaced(id)}" }
+pub const TRAINS_PATH: str = "TrainView/index.php"
+pub const ALERTS_PATH: str = "Alerts/index.php"
+
+/// Reads `body` into `f`. False when it isn't the shape we expect, leaving `f` as it was.
+pub fn Feed.read(mut f: Feed, kind: Kind, body: str) -> bool {
+    try {
+        match kind {
+            .Trip => f.rides = std.json.decode<Vec<Ride>>(body)?
+            .Trains => f.trains = std.json.decode<Vec<Train>>(body)?
+            .Train => f.stops = std.json.decode<Vec<Stop>>(body)?
+            .Alerts => {
+                let all = std.json.decode<Vec<Alert>>(body)?
+                f.alerts = all.filter { a => a.mode == "Regional Rail" && (!a.alert.is_empty() || !a.advisory.is_empty() || a.issuspended == "Y" || a.isdelays == "Y") }
+            }
+            // {"Some Station Departures: <date>": [{"Northbound": [..]}, {"Southbound": [..]}]}
+            .Board => {
+                // A side with no trains comes as [] and not {}.
+                let sides = body.replace("[[]", "[{}").replace(",[]]", ",{}]")
+                let wrap = std.json.decode<Map<str, Vec<Map<str, Vec<Call>>>>>(sides)?
+                let north: Vec<Call> = []
+                let south: Vec<Call> = []
+                for k in wrap.keys_view() {
+                    let sides = wrap.lookup(k) ?? []
+                    for side in sides {
+                        if side.lookup("Northbound") is .Some(v) { north = v.clone() }
+                        if side.lookup("Southbound") is .Some(v) { south = v.clone() }
+                    }
+                }
+                f.north = move north
+                f.south = move south
+            }
+        }
+        true
+    } catch { std.json.Bad { .. } => false }
+}
+
+/// Minutes after midnight from "11:03PM", "11:03 pm" or "2026-12-25 23:03:00.000".
+pub fn minutes(s: str) -> Option<u64> {
+    let colon = s.find(":") ?? s.len()
+    if colon == s.len() || colon + 3u64 > s.len() { return .None }
+    let start = if colon >= 2u64 && digit(s.byte(colon - 2u64)) { colon - 2u64 } else if colon >= 1u64 { colon - 1u64 } else { return .None }
+    let h = std.num.parse_u64(s[start..colon]) ?? 99u64
+    let m = std.num.parse_u64(s[colon + 1u64..colon + 3u64]) ?? 99u64
+    if h > 23u64 || m > 59u64 { return .None }
+    let tail = std.text.ascii_lower_str(s[colon + 3u64..s.len()].clone())
+    if tail.contains("pm") { h = h % 12u64 + 12u64 } else if tail.contains("am") { h = h % 12u64 }
+    .Some(h * 60u64 + m)
+}
+
+priv fn digit(b: u8) -> bool { b >= 48u8 && b <= 57u8 }
+
+/// "11:03 pm" from minutes after midnight.
+pub fn clock(m: u64) -> str {
+    let h = m / 60u64 % 24u64
+    let twelve = if h % 12u64 == 0u64 { 12u64 } else { h % 12u64 }
+    let mm = m % 60u64
+    let pad = if mm < 10u64 { "0" } else { "" }
+    let half = if h < 12u64 { "am" } else { "pm" }
+    "${twelve}:${pad}${mm} ${half}"
+}
+
+/// Any of SEPTA's time formats, said one way.
+pub fn say_time(s: str) -> str { if minutes(s) is .Some(m) { clock(m) } else { s.clone() } }
+
+/// Minutes late from "On Time", "3 min", "2 mins". `None` for words like "Suspended".
+pub fn late_by(status: str) -> Option<u64> {
+    let low = std.text.ascii_lower_str(status)
+    if low.is_empty() || low.contains("on time") { return .Some(0u64) }
+    let n: u64 = 0
+    while n < low.len() && digit(low.byte(n)) { n += 1u64 }
+    if n == 0u64 { return .None }
+    let got = std.num.parse_u64(low[0u64..n]) ?? 999u64
+    // SEPTA reports 999 for a train it isn't tracking.
+    if got >= 999u64 { .None } else { .Some(got) }
+}
+
+/// Minutes from `now` until `t`, across midnight. `None` once it has left.
+pub fn until(t: u64, now: u64) -> Option<u64> {
+    let gap = (t + 1440u64 - now) % 1440u64
+    if gap > 1200u64 { .None } else { .Some(gap) }
+}
+
+pub fn say_wait(gap: Option<u64>) -> str {
+    let .Some(g) = gap else { return "gone" }
+    if g == 0u64 { return "now" }
+    if g < 60u64 { return "in ${g} min" }
+    let h = g / 60u64
+    let m = g % 60u64
+    "in ${h}h ${m}m"
+}
+
+/// SEPTA's notices arrive as HTML. Keeps the words, with a break where a block ends.
+pub fn plain(html: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let i: u64 = 0
+    while i < html.len() {
+        let b = html.byte(i)
+        if b == 60u8 {
+            let end = html.find_from(">", i) ?? html.len()
+            let tag = std.text.ascii_lower_str(html[i..end].clone())
+            if tag.starts_with("</p") || tag.starts_with("</h") || tag.starts_with("<br") || tag.starts_with("</li") { out.push_byte(10u8) }
+            i = end + 1u64
+        } else {
+            out.push_byte(if b == 10u8 || b == 13u8 || b == 9u8 { 32u8 } else { b })
+            i += 1u64
+        }
+    }
+    let s: str = out.to_str() ?? ""
+    s.replace("&nbsp;", " ").replace("&amp;", "&").replace("&rsquo;", "'").replace("&#39;", "'").replace("&quot;", "\"").replace("&ndash;", "-").replace("&mdash;", "-").trim().clone()
+}
+
+/// Breaks `s` into lines of at most `width` characters.
+pub fn wrap(s: str, width: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    for para in s.split("\n") {
+        let line: str = ""
+        for word in para.split(" ") {
+            if word.is_empty() { continue }
+            if !line.is_empty() && theme.cells(line) + theme.cells(word) + 1u64 > width {
+                out.push(line.clone())
+                line = ""
+            }
+            if !line.is_empty() { line.push(" ") }
+            line.push(theme.fit(word, width))
+        }
+        if !line.is_empty() { out.push(line.clone()) }
+    }
+    out
+}

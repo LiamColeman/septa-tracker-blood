@@ -1,0 +1,393 @@
+namespace septa
+
+const EDGE: ui.Insets = ui.Insets { left: 24.0, right: 24.0, top: 12.0, bottom: 28.0 }
+
+priv fn gap(mut v: ui.View<Msg>, key: str, h: f32) { v.rect(key, ui.Box.fixed(1.0, h)) }
+
+/// Text held in a column `n` characters wide.
+priv fn cell(mut v: ui.View<Msg>, t: theme.Type, key: str, words: str, n: u64, size: f32, ink: u32) {
+    v.row(key, ui.Box { w: .Fixed(n.to_f32() * size * theme.CELL), h: .Fill, align: .Center }) { mut v =>
+        theme.say(mut v, t, "t", theme.fit(words, n), size, theme.BODY, ink)
+    }
+}
+
+/// How late, in red only when it is.
+priv fn status(mut v: ui.View<Msg>, t: theme.Type, words: str, seed: u64) {
+    v.row("status", ui.Box { w: .Fixed(92.0), h: .Fill, align: .Center, justify: .End }) { mut v =>
+        match late_by(words) {
+            .Some(0) => theme.say(mut v, t, "ok", "on time", 12.0, theme.BODY, theme.DIM)
+            .Some(n) => theme.label(mut v, t, "late", "${n} MIN LATE", 10.0, seed)
+            .None => theme.label(mut v, t, "off", std.text.ascii_upper_str(theme.fit(words, 12u64)), 10.0, seed)
+        }
+    }
+}
+
+priv fn train_link(mut v: ui.View<Msg>, t: theme.Type, id: str) {
+    v.row("train", ui.Box { w: .Fixed(66.0), h: .Fill, align: .Center }) { mut v =>
+        theme.link(mut v, t, "go", id, "train ${id}", 13.0, false, .Train(id.clone()))
+    }
+}
+
+/// Page title, with how old the data is on the right.
+priv fn title(mut v: ui.View<Msg>, s: Model, t: theme.Type, words: str, path: str) {
+    v.row("title", ui.Box { h: .Fixed(46.0), align: .Center, gap: 12.0 }) { mut v =>
+        theme.say(mut v, t, "t", words, 18.0, theme.STRONG, theme.HEAD)
+        v.space()
+        if path.is_empty() { return }
+        let i = s.feed(path) ?? { return }
+        let f = s.feeds[i]
+        if !f.live { theme.label(mut v, t, "off", "OFFLINE", 10.0, 4u64) }
+        let age = s.now - f.at
+        let note: str = if f.at == 0 { if f.waiting { "asking septa" } else { "no answer from septa" } }
+            else if age < 60 { "updated just now" }
+            else if age < 3600 { "updated ${age / 60} min ago" }
+            else { "updated ${age / 3600}h ago" }
+        theme.say(mut v, t, "n", note, 12.0, theme.BODY, theme.FAINT)
+        theme.link(mut v, t, "again", "refresh", "refresh", 12.0, false, .Refresh)
+    }
+    theme.rule(mut v, "title-line")
+}
+
+priv fn note(mut v: ui.View<Msg>, t: theme.Type, key: str, words: str) {
+    v.row(key, ui.Box { h: .Fixed(38.0), align: .Center }) { mut v => theme.say(mut v, t, "t", words, 13.0, theme.BODY, theme.FAINT) }
+}
+
+/// The lines for a feed with nothing to show.
+priv fn empty(mut v: ui.View<Msg>, t: theme.Type, f: Feed, none: str) {
+    let words: str = if f.at > 0 { none.clone() } else if f.waiting { "asking septa…" } else { "septa didn't answer. trying again in a bit." }
+    note(mut v, t, "none", words)
+}
+
+priv fn sidebar(mut v: ui.View<Msg>, s: Model, t: theme.Type) {
+    let st = theme.fill(mut v, theme.SIDE)
+    v.col("side", ui.Box { w: .Fixed(216.0), h: .Fill, style: st }) { mut v =>
+        v.row("top", ui.Box { h: .Fixed(64.0), align: .Center, gap: 6.0, pad: ui.Insets { left: 12.0 } }) { mut v =>
+            theme.body(mut v, "mark", 32.0, 1u64, 5u64, true, false)
+            theme.wordmark(mut v, t, "name", "septa", 25.0)
+        }
+        theme.rule(mut v, "r")
+        theme.heading(mut v, t, "h", "regional rail", .None)
+        theme.item(mut v, t, "trips", "my trips", s.page == .Trips, s.trips.len(), .Go(.Trips))
+        theme.item(mut v, t, "trains", "live trains", s.page == .Trains, 0u64, .Go(.Trains))
+        theme.item(mut v, t, "map", "live map", s.page == .Map, 0u64, .Go(.Map))
+        theme.item(mut v, t, "times", "timetables", s.page == .Times, 0u64, .Go(.Times))
+        let alerts = if s.feed(ALERTS_PATH) is .Some(i) { s.feeds[i].alerts.len() } else { 0u64 }
+        theme.item(mut v, t, "alerts", "alerts", s.page == .Alerts, alerts, .Go(.Alerts))
+        theme.heading(mut v, t, "h2", "stations", .None)
+        for i in 0..s.stops.len() {
+            theme.item(mut v, t, "s${i}", theme.fit(nice(s.stops[i]), 20u64), s.page == .Board && s.board == s.stops[i], 0u64, .Board(s.stops[i].clone()))
+        }
+        theme.item(mut v, t, "find", "find a station", s.page == .Pick && s.goal == .Stop, 0u64, .Choose(.Stop))
+        v.space()
+        v.row("time", ui.Box { h: .Fixed(44.0), align: .Center, pad: ui.Insets { left: 14.0 } }) { mut v =>
+            theme.say(mut v, t, "t", clock(s.mins), 13.0, theme.BODY, theme.DIM)
+        }
+    }
+}
+
+/// When a ride leaves, counting its delay.
+priv fn leaves(r: Ride, now: u64) -> Option<u64> {
+    let .Some(m) = minutes(r.orig_departure_time) else { return .None }
+    until((m + (late_by(r.orig_delay) ?? 0u64)) % 1440u64, now)
+}
+
+priv fn change(mut v: ui.View<Msg>, t: theme.Type, r: Ride, key: str) {
+    if r.isdirect != "false" { return }
+    v.row(key, ui.Box { h: .Fixed(28.0), align: .Center, gap: 8.0 }) { mut v =>
+        theme.say(mut v, t, "m", "▸", 12.0, theme.BODY, theme.RED)
+        theme.say(mut v, t, "t", "change at ${nice(r.change_at)}", 12.0, theme.BODY, theme.TEXT)
+        theme.say(mut v, t, "d", "${say_time(r.term_depart_time)}, arrives ${say_time(r.term_arrival_time)}", 12.0, theme.BODY, theme.DIM)
+        v.space()
+        theme.say(mut v, t, "l", theme.fit(r.term_line, 22u64), 12.0, theme.BODY, theme.FAINT)
+        train_link(mut v, t, r.term_train)
+        status(mut v, t, r.term_delay, 9u64)
+    }
+}
+
+priv fn trip(mut v: ui.View<Msg>, s: Model, t: theme.Type, i: u64) {
+    let from = nice(s.trips[i].from)
+    let to = nice(s.trips[i].to)
+    v.row("head", ui.Box { h: .Fixed(42.0), align: .Center, gap: 10.0 }) { mut v =>
+        theme.say(mut v, t, "a", from, 15.0, theme.STRONG, theme.HEAD)
+        theme.say(mut v, t, "m", "▸", 13.0, theme.BODY, theme.RED)
+        theme.say(mut v, t, "b", to, 15.0, theme.STRONG, theme.HEAD)
+        v.space()
+        theme.link(mut v, t, "flip", "flip", "flip ${from} to ${to}", 12.0, false, .Flip(i))
+        theme.link(mut v, t, "drop", "unpin", "unpin ${from} to ${to}", 12.0, true, .Drop(i))
+    }
+    let at = s.feed(trip_path(s.trips[i].from, s.trips[i].to)) ?? { return }
+    let f = s.feeds[at]
+    let shown: u64 = 0
+    for n in 0..f.rides.len() {
+        let r = f.rides[n]
+        let wait = leaves(r, s.mins)
+        if wait.is_none() { continue }
+        let end = if r.isdirect == "false" { say_time(r.term_arrival_time) } else { say_time(r.orig_arrival_time) }
+        if shown == 0u64 {
+            let bg = theme.fill(mut v, theme.PANEL)
+            v.row("next", ui.Box { h: .Fixed(74.0), align: .Center, gap: 18.0, pad: ui.Insets { left: 16.0, right: 14.0 }, style: bg }) { mut v =>
+                v.col("wait", ui.Box { w: .Fixed(176.0), h: .Fill, justify: .Center }) { mut v =>
+                    theme.say(mut v, t, "w", say_wait(wait), 26.0, theme.STRONG, theme.HEAD)
+                }
+                v.col("times", ui.Box { w: .Fill, h: .Fill, justify: .Center, gap: 2.0 }) { mut v =>
+                    theme.say(mut v, t, "d", "${say_time(r.orig_departure_time)}, arrives ${end}", 14.0, theme.BODY, theme.TEXT)
+                    theme.say(mut v, t, "l", theme.fit(r.orig_line, 30u64), 12.0, theme.BODY, theme.DIM)
+                }
+                train_link(mut v, t, r.orig_train)
+                status(mut v, t, r.orig_delay, n + 2u64)
+            }
+        } else {
+            v.row("ride${n}", ui.Box { h: .Fixed(34.0), align: .Center, gap: 18.0, pad: ui.Insets { left: 16.0, right: 14.0 } }) { mut v =>
+                v.row("wait", ui.Box { w: .Fixed(176.0), h: .Fill, align: .Center }) { mut v => theme.say(mut v, t, "w", say_wait(wait), 13.0, theme.BODY, theme.TEXT) }
+                v.row("times", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v =>
+                    theme.say(mut v, t, "d", "${say_time(r.orig_departure_time)}, arrives ${end}", 13.0, theme.BODY, theme.DIM)
+                }
+                train_link(mut v, t, r.orig_train)
+                status(mut v, t, r.orig_delay, n + 2u64)
+            }
+            theme.rule(mut v, "line${n}")
+        }
+        change(mut v, t, r, "change${n}")
+        shown += 1u64
+    }
+    if shown == 0u64 { empty(mut v, t, f, "no more trains listed.") }
+    if shown == 1u64 { note(mut v, t, "last", "nothing listed after this one.") }
+}
+
+priv fn trips(mut v: ui.View<Msg>, s: Model, t: theme.Type) {
+    let first: str = if s.trips.len() > 0u64 { trip_path(s.trips[0].from, s.trips[0].to) } else { "" }
+    title(mut v, s, t, "my trips", first)
+    for i in 0..s.trips.len() {
+        v.col_ix(i, ui.Box { pad: ui.Insets { top: 6.0, bottom: 10.0 } }) { mut v => trip(mut v, s, t, i) }
+    }
+    if s.trips.len() == 0u64 { note(mut v, t, "none", "nothing pinned yet.") }
+    v.row("add", ui.Box { h: .Fixed(54.0), align: .Center }) { mut v => theme.action(mut v, t, "go", "pin a trip", .Choose(.From)) }
+}
+
+priv fn side(mut v: ui.View<Msg>, s: Model, t: theme.Type, key: str, name: str, calls: Vec<Call>) {
+    v.col(key, ui.Box { pad: ui.Insets { bottom: 12.0 } }) { mut v =>
+        theme.heading(mut v, t, "h", name, .Some(calls.len()))
+        for i in 0..calls.len() {
+            let c = calls[i]
+            let when: str = (c.depart_time.clone()) ?? ""
+            v.row_ix(i, ui.Box { h: .Fixed(46.0), align: .Center, gap: 12.0, pad: ui.Insets { left: 14.0 } }) { mut v =>
+                cell(mut v, t, "at", say_time(when), 9u64, 14.0, theme.HEAD)
+                v.col("to", ui.Box { w: .Fill, h: .Fill, justify: .Center }) { mut v =>
+                    theme.say(mut v, t, "d", nice(c.destination.clone() ?? "?"), 14.0, theme.STRONG, theme.HEAD)
+                    let near: str = c.next_station.clone() ?? ""
+                    let under: str = if near.is_empty() { c.line.clone() ?? "" } else { "now near ${nice(near)}" }
+                    theme.say(mut v, t, "l", under, 12.0, theme.BODY, theme.DIM)
+                }
+                let track: str = c.track_change.clone() ?? (c.track.clone() ?? "")
+                let plat: str = c.platform.clone() ?? ""
+                let spot: str = if track.is_empty() { "" } else if plat.is_empty() { "track ${track}" } else { "track ${track} ${plat}" }
+                cell(mut v, t, "track", spot, 12u64, 12.0, theme.DIM)
+                train_link(mut v, t, c.train_id)
+                status(mut v, t, c.status.clone() ?? "", i)
+            }
+            theme.rule(mut v, "r${i}")
+        }
+        if calls.len() == 0u64 { note(mut v, t, "none", "  nothing listed.") }
+    }
+}
+
+priv fn board(mut v: ui.View<Msg>, s: Model, t: theme.Type) {
+    let path = board_path(s.board)
+    title(mut v, s, t, nice(s.board), path)
+    let held = s.stops.contains(s.board)
+    v.row("tools", ui.Box { h: .Fixed(44.0), align: .Center, gap: 10.0 }) { mut v =>
+        theme.chip(mut v, t, "hold", if held { "pinned" } else { "pin station" }, held, .Hold)
+    }
+    let at = s.feed(path) ?? { return }
+    let f = s.feeds[at]
+    if f.at == 0 { empty(mut v, t, f, ""); return }
+    side(mut v, s, t, "n", "northbound", f.north)
+    side(mut v, s, t, "s", "southbound", f.south)
+}
+
+priv fn trains(mut v: ui.View<Msg>, s: Model, t: theme.Type) {
+    title(mut v, s, t, "live trains", TRAINS_PATH)
+    let at = s.feed(TRAINS_PATH) ?? { return }
+    let f = s.feeds[at]
+    v.row("tools", ui.Box { h: .Fixed(44.0), align: .Center, gap: 10.0 }) { mut v =>
+        theme.chip(mut v, t, "late", "late only", s.late_only, .Late)
+        theme.say(mut v, t, "n", "${f.trains.len()} listed", 12.0, theme.BODY, theme.FAINT)
+    }
+    let shown: u64 = 0
+    for i in 0..f.trains.len() {
+        let r = f.trains[i]
+        if s.late_only && r.late == 0 { continue }
+        shown += 1u64
+        v.row_ix(i, ui.Box { h: .Fixed(46.0), align: .Center, gap: 12.0 }) { mut v =>
+            train_link(mut v, t, r.trainno)
+            v.col("to", ui.Box { w: .Fill, h: .Fill, justify: .Center }) { mut v =>
+                theme.say(mut v, t, "d", nice(r.dest), 14.0, theme.STRONG, theme.HEAD)
+                theme.say(mut v, t, "l", r.line, 12.0, theme.BODY, theme.DIM)
+            }
+            cell(mut v, t, "next", if r.late >= 999 { "" } else { "next ${nice(r.nextstop)}" }, 30u64, 13.0, theme.TEXT)
+            status(mut v, t, if r.late >= 999 { "no signal" } else { "${r.late} min" }, i)
+        }
+        theme.rule(mut v, "r${i}")
+    }
+    if shown == 0u64 { empty(mut v, t, f, if s.late_only { "nothing late right now." } else { "no trains running." }) }
+}
+
+priv fn one_train(mut v: ui.View<Msg>, s: Model, t: theme.Type) {
+    let path = train_path(s.train)
+    title(mut v, s, t, "train ${s.train}", path)
+    v.row("tools", ui.Box { h: .Fixed(44.0), align: .Center, gap: 10.0 }) { mut v =>
+        theme.link(mut v, t, "back", "back", "back", 13.0, false, .Go(s.back))
+        let here: str = "not on the road yet."
+        if s.feed(TRAINS_PATH) is .Some(i) {
+            for r in s.feeds[i].trains {
+                if r.trainno == s.train { here = if r.late >= 999 { "no signal from this train." } else { "${r.line} to ${nice(r.dest)}. next stop ${nice(r.nextstop)}, ${if r.late == 0 { "on time" } else { "${r.late} min late" }}." } }
+            }
+        }
+        theme.say(mut v, t, "here", theme.fit(here, 84u64), 13.0, theme.BODY, theme.DIM)
+    }
+    let at = s.feed(path) ?? { return }
+    let f = s.feeds[at]
+    if f.stops.len() == 0u64 { empty(mut v, t, f, "no stops listed."); return }
+    for i in 0..f.stops.len() {
+        let p = f.stops[i]
+        let gone = p.act_tm != "na" && !p.act_tm.is_empty()
+        let mine = pinned(s, nice(p.station))
+        let bg = theme.fill(mut v, if mine { theme.RAISED } else { theme.GROUND })
+        v.row_ix(i, ui.Box { h: .Fixed(30.0), align: .Center, gap: 12.0, pad: ui.Insets { left: 14.0, right: 14.0 }, style: bg }) { mut v =>
+            theme.say(mut v, t, "m", if mine { "▸" } else { " " }, 13.0, theme.BODY, theme.RED)
+            cell(mut v, t, "at", say_time(p.sched_tm), 9u64, 13.0, if gone { theme.FAINT } else { theme.TEXT })
+            theme.say(mut v, t, "s", nice(p.station), 13.0, if mine { theme.STRONG } else { theme.BODY }, if gone { theme.FAINT } else { theme.HEAD })
+            v.space()
+            let word: str = if gone { "left ${say_time(p.act_tm)}" } else if p.est_tm != p.sched_tm && !p.est_tm.is_empty() { "expected ${say_time(p.est_tm)}" } else { "" }
+            theme.say(mut v, t, "e", word, 12.0, theme.BODY, if gone { theme.FAINT } else { theme.ROSE })
+        }
+    }
+}
+
+/// Whether a station is pinned on its own or at either end of a trip.
+priv fn pinned(s: Model, name: str) -> bool {
+    for p in s.stops { if nice(p) == name { return true } }
+    for p in s.trips { if nice(p.from) == name || nice(p.to) == name { return true } }
+    false
+}
+
+/// Splits chips into rows that fit `wide`: where each row starts and ends.
+priv fn chip_rows(names: Vec<str>, wide: f32) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    let i: u64 = 0
+    while i < names.len() {
+        let from = i
+        let used: f32 = 0.0
+        while i < names.len() {
+            let need = theme.cells(names[i]).to_f32() * 12.0 * theme.CELL + 34.0
+            if i > from && used + need > wide { break }
+            used += need
+            i += 1u64
+        }
+        out.push((from, i))
+    }
+    out
+}
+
+priv fn alerts(mut v: ui.View<Msg>, s: Model, t: theme.Type) {
+    title(mut v, s, t, "alerts", ALERTS_PATH)
+    let at = s.feed(ALERTS_PATH) ?? { return }
+    let f = s.feeds[at]
+    if f.alerts.len() == 0u64 { empty(mut v, t, f, "no alerts. enjoy it."); return }
+    // Every line, so the buttons stay put, then anything else SEPTA files an alert under.
+    let names: Vec<str> = ["all lines"]
+    for l in s.rail.lines { names.push(l.name.clone()) }
+    for a in f.alerts { if !names.contains(a.route_name) { names.push(a.route_name.clone()) } }
+    for p in s.only { if !names.contains(p) { names.push(p.clone()) } }
+    let rows = chip_rows(names, v.vp().w - 265.0)
+    for r in 0..rows.len() {
+        let (from, to) = rows[r]
+        v.row("lines${r}", ui.Box { h: .Fixed(36.0), align: .Center, gap: 8.0 }) { mut v =>
+            for n in from..to {
+                if n == 0u64 { theme.chip(mut v, t, "all", "all lines", s.only.is_empty(), .AllLines) }
+                else { theme.chip(mut v, t, "l${n}", names[n], s.only.contains(names[n]), .Only(names[n].clone())) }
+            }
+        }
+    }
+    theme.rule(mut v, "lines-end")
+    let shown: u64 = 0
+    for i in 0..f.alerts.len() {
+        let a = f.alerts[i]
+        if !s.shows(a.route_name) { continue }
+        shown += 1u64
+        v.col_ix(i, ui.Box { gap: 2.0, pad: ui.Insets { top: 14.0, bottom: 14.0 } }) { mut v =>
+            v.row("h", ui.Box { h: .Fixed(28.0), align: .Center, gap: 10.0 }) { mut v =>
+                theme.say(mut v, t, "n", a.route_name, 15.0, theme.STRONG, theme.HEAD)
+                if a.issuspended == "Y" { theme.label(mut v, t, "s", "SUSPENDED", 10.0, 1u64) }
+                if a.isdelays == "Y" { theme.label(mut v, t, "d", "DELAYS", 10.0, 2u64) }
+            }
+            let words = plain("${a.alert}\n<br>${a.advisory}")
+            let lines = wrap(words, 92u64)
+            for n in 0..lines.len() {
+                if n >= 14u64 { break }
+                theme.say(mut v, t, "l${n}", lines[n], 13.0, theme.BODY, theme.TEXT)
+            }
+            if lines.len() > 14u64 { theme.say(mut v, t, "more", "there's more on septa.org", 12.0, theme.BODY, theme.FAINT) }
+        }
+        theme.rule(mut v, "r${i}")
+    }
+    if shown == 0u64 { note(mut v, t, "none", if s.only.len() == 1u64 { "no alerts for this line." } else { "no alerts for these lines." }) }
+}
+
+priv fn picker(mut v: ui.View<Msg>, s: Model, t: theme.Type) {
+    let words: str = match s.goal { .From => "leaving from", .To => "${nice(s.from)} to", .Stop => "find a station" }
+    title(mut v, s, t, words, "")
+    gap(mut v, "g1", 12.0)
+    let st = theme.fill(mut v, theme.PANEL)
+    v.row("ask", ui.Box { h: .Fixed(50.0), align: .Center, pad: ui.Insets { left: 16.0, right: 10.0 }, style: st }) { mut v =>
+        theme.say(mut v, t, "m", "▸", 14.0, theme.BODY, theme.RED)
+        let field = theme.field_style(mut v, t, 50.0, s.search.is_empty())
+        v.field("find", "type a station", s.search, ui.FieldSpec { h: .Fixed(50.0), style: field }) { move text => .Search(text) }
+        v.on_key(.Enter, ui.Mods {}, .First)
+    }
+    gap(mut v, "g2", 8.0)
+    let hits = matches(s.search)
+    // Three across, so the whole list is one short scroll.
+    let rows = (hits.len() + 2u64) / 3u64
+    for r in 0..rows {
+        v.row_ix(r, ui.Box { h: .Fixed(30.0), gap: 8.0 }) { mut v =>
+            for c in 0..3u64 {
+                let i = r + c * rows
+                if i < hits.len() { theme.item(mut v, t, "c${c}", theme.fit(nice(hits[i]), 24u64), false, 0u64, .Pick(hits[i].clone())) }
+                else { v.rect("c${c}", ui.Box { h: .Fixed(30.0) }) }
+            }
+        }
+    }
+    if hits.len() == 0u64 { note(mut v, t, "none", "no station by that name.") }
+}
+
+pub fn draw(s: Model, mut v: ui.View<Msg>) {
+    let t = theme.Type.of(mut v, s.own_type)
+    let ground = theme.fill(mut v, theme.GROUND)
+    v.row("root", ui.Box { h: .Fill, style: ground }) { mut v =>
+        sidebar(mut v, s, t)
+        let line = theme.fill(mut v, theme.RULE)
+        v.rect("l", ui.Box { w: .Fixed(1.0), h: .Fill, style: line })
+        // The map drags, so it doesn't scroll.
+        if s.page == .Map {
+            v.col("map", ui.Box { h: .Fill, pad: EDGE }) { mut v => live_map(mut v, s, t) }
+            return
+        }
+        // The key changes with the content, so each page starts at its own top.
+        let key: str = match s.page {
+            .Trips => "trips", .Board => "board ${s.board}", .Trains => "trains", .Map => "map", .Times => "times ${s.line} ${s.way} ${s.ahead}", .Train => "train ${s.train}", .Alerts => "alerts", .Pick => "page"
+        }
+        v.scroll(key, ui.Box { h: .Fill, pad: EDGE }) { mut v =>
+            match s.page {
+                .Trips => trips(mut v, s, t)
+                .Board => board(mut v, s, t)
+                .Trains => trains(mut v, s, t)
+                .Map => {}
+                .Times => times(mut v, s, t)
+                .Train => one_train(mut v, s, t)
+                .Alerts => alerts(mut v, s, t)
+                .Pick => picker(mut v, s, t)
+            }
+        }
+    }
+}

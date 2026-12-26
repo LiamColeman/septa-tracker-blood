@@ -1,0 +1,62 @@
+/// The outside world: fetching, the on-disk copy of each answer, and the pins file.
+/// Fetches go through the system's `curl`. Blood's own TLS is marked pre-alpha and unaudited.
+namespace septa
+
+/// Where pins and cached answers live. Empty when there's no home folder; then nothing is saved.
+pub fn data_dir() -> str needs { std.sys.Env } {
+    let set = std.sys.Env.var("SEPTA_DATA") ?? ""
+    if !set.is_empty() { return move set }
+    let win = std.sys.Env.var("APPDATA") ?? ""
+    if !win.is_empty() { return std.path.join(win, "septa-blood") }
+    let home = std.sys.Env.var("HOME") ?? ""
+    if home.is_empty() { "" } else { std.path.join(home, ".septa-blood") }
+}
+
+/// `SEPTA_API` points the app at a stand-in server for testing.
+pub fn api_base() -> str needs { std.sys.Env } { std.sys.Env.var("SEPTA_API") ?? "https://www3.septa.org/api" }
+
+priv fn cache_file(dir: str, path: str) -> str {
+    let name = path.replace("/", "_").replace("?", "_").replace("&", "_").replace("=", "-").replace("%20", "-").replace(".", "-")
+    std.path.join(dir, "${name}.json")
+}
+
+/// Asks SEPTA, saving a good answer. When that fails, hands back the saved one marked not live.
+pub fn fetch(base: str, dir: str, ask: Ask) -> Reply needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    let cmd = std.sys.command("curl")
+    cmd.args = ["-sS", "-f", "-L", "--compressed", "--connect-timeout", "8", "-m", "20", "${base}/${ask.path}"]
+    cmd.timeout_ns = 25_000_000_000u64
+    let body: str = try { std.sys.Process.run(cmd)?.stdout.clone() } catch {
+        std.sys.IoError { .. } => ""
+        std.sys.Nonzero { .. } => ""
+    }
+    let now = std.time.wall_ns() / 1_000_000_000
+    let file = cache_file(dir, ask.path)
+    let probe = Feed { path: "" }
+    if !body.is_empty() && probe.read(ask.kind, body) {
+        if !dir.is_empty() { try { std.sys.write_text(file, body)? } catch { std.sys.IoError { .. } => () } }
+        return Reply { kind: ask.kind, path: ask.path.clone(), body: move body, at: now, live: true }
+    }
+    let old: str = if dir.is_empty() { "" } else { try { std.sys.Fs.read_text(file)? } catch { std.sys.IoError { .. } => "", std.Malformed { .. } => "" } }
+    let at: i64 = if old.is_empty() { 0 } else { try { std.sys.Fs.stat(file)?.modified.ns / 1_000_000_000 } catch { std.sys.IoError { .. } => 0 } }
+    Reply { kind: ask.kind, path: ask.path.clone(), body: move old, at, live: false }
+}
+
+/// One pin per line: `trip<TAB>from<TAB>to` or `stop<TAB>station`.
+pub fn pins_text(trips: Vec<Trip>, stops: Vec<str>) -> str {
+    let out: str = ""
+    for t in trips { out.push("trip\t${t.from}\t${t.to}\n") }
+    for s in stops { out.push("stop\t${s}\n") }
+    out
+}
+
+pub fn read_pins(mut s: Model, text: str) {
+    let trips: Vec<Trip> = []
+    let stops: Vec<str> = []
+    for line in text.lines() {
+        let cut = line.split("\t")
+        if cut.len() == 3u64 && cut[0] == "trip" { trips.push(Trip { from: cut[1].clone(), to: cut[2].clone() }) }
+        if cut.len() == 2u64 && cut[0] == "stop" { stops.push(cut[1].clone()) }
+    }
+    s.trips = move trips
+    s.stops = move stops
+}

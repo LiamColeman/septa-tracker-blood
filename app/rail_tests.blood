@@ -1,0 +1,88 @@
+namespace septa
+
+priv const SAMPLE: str = "v|20261220|20270220|x
+s|1|39954000|-75168000|Suburban Station
+s|2|40154000|-75225000|Ambler
+l|LAN|Lansdale/Doylestown|out|in
+p|LAN|2|39954000,-75168000 40154000,-75225000
+o|LAN|0|1 2
+o|LAN|1|2 1
+c|WEEK|1111100|20261220|20270220
+c|XMAS|0000100|20261225|20261225
+x|WEEK|20261225|2
+t|LAN|WEEK|512|0|1:720 2:757
+t|LAN|WEEK|510|0|1:600 2:637
+t|LAN|XMAS|3570|0|1:1364 2:1401
+t|LAN|WEEK|599|0|1:1430 2:1467
+"
+
+test "christmas runs the holiday trains, and only those" {
+    let r = Rail.read(SAMPLE)
+    // Friday 25 December 2026.
+    assert ymd(20812) == 20261225
+    assert weekday(20812) == 4u64
+    let xmas = r.day(0u64, 0u64, 20812)
+    assert xmas.len() == 1u64
+    assert r.runs[xmas[0]].train == "3570"
+    // Saturday has nothing here; Monday is ordinary and in time order.
+    assert r.day(0u64, 0u64, 20813).len() == 0u64
+    let mon = r.day(0u64, 0u64, 20815)
+    assert mon.len() == 3u64
+    assert r.runs[mon[0]].train == "510"
+    assert r.day(0u64, 1u64, 20815).len() == 0u64
+}
+
+test "the table opens on a train that's still going, even past midnight" {
+    let r = Rail.read(SAMPLE)
+    let mon = r.day(0u64, 0u64, 20815)
+    assert r.next(mon, 610u64) == 0u64
+    assert r.next(mon, 700u64) == 1u64
+    assert r.next(mon, 1450u64) == 2u64
+    assert clock(1467u64) == "12:27 am"
+}
+
+test "stations land on the map and lost trains don't" {
+    let r = Rail.read(SAMPLE)
+    for p in r.places { assert p.x > 0.0 && p.x < WORLD_W && p.y > 0.0 && p.y < WORLD_H }
+    assert Train { lat: "39.95", lon: "-75.16", late: 999 }.spot().is_none()
+    assert Train { lat: "", lon: "", late: 0 }.spot().is_none()
+    assert Train { lat: "40.0", lon: "-75.2", late: 3 }.spot().is_some()
+}
+
+test "the map stays put at its edges" {
+    let s = Model {}
+    update(mut s, .Zoom(0.5))
+    assert s.zoom == 1.0
+    update(mut s, .Grip { x: 0.0, y: 0.0 })
+    update(mut s, .Pull { x: 900.0, y: -900.0, scale: 100.0 })
+    assert s.cx == 0.0
+    assert s.cy == WORLD_H
+}
+
+test "a shaky click isn't a drag, and letting go stops the map" {
+    let s = Model {}
+    let was = s.cx
+    update(mut s, .Grip { x: 50.0, y: 50.0 })
+    update(mut s, .Pull { x: 53.0, y: 48.0, scale: 1000.0 })
+    assert !s.dragged && s.cx == was
+    update(mut s, .Pull { x: 100.0, y: 50.0, scale: 1000.0 })
+    assert s.dragged && std.f32.abs(s.cx - (was - 0.05)) < 0.0001
+    let there = s.cx
+    update(mut s, .LetGo)
+    update(mut s, .Pull { x: 300.0, y: 50.0, scale: 1000.0 })
+    assert s.cx == there
+}
+
+test "the wheel zooms toward the pointer, and back out to the whole map" {
+    let s = Model {}
+    // What's 200 points right of the middle and 100 up stays there.
+    let wx = s.cx + 200.0 / 1000.0
+    let wy = s.cy - 100.0 / 1000.0
+    for _ in 0..4u64 { update(mut s, .ZoomAt { by: 1.25, x: 200.0, y: -100.0, fit: 1000.0 }) }
+    assert s.zoom > 2.4
+    assert std.f32.abs((wx - s.cx) * 1000.0 * s.zoom - 200.0) < 0.1
+    assert std.f32.abs((wy - s.cy) * 1000.0 * s.zoom + 100.0) < 0.1
+    for _ in 0..9u64 { update(mut s, .ZoomAt { by: 0.8, x: -300.0, y: 50.0, fit: 1000.0 }) }
+    assert s.zoom == 1.0
+    assert std.f32.abs(s.cx - WORLD_W * 0.5) < 0.0001 && std.f32.abs(s.cy - WORLD_H * 0.5) < 0.0001
+}
