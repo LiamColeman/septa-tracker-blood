@@ -132,7 +132,8 @@ The app fetches with your system's `curl`, because Blood's own secure connection
 ./build.sh schedule /path/to/google_rail
 ```
 
-## Credits
+## License and credits
 
+- The code is under the [MIT license](LICENSE). That doesn't cover SEPTA's data or the fonts.
 - Train data and timetables belong to SEPTA. They come as is, with no warranty, under [SEPTA's license](https://www3.septa.org/developer/).
 - The fonts are covered by the licenses in [`fonts/`](fonts/).
