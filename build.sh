@@ -5,7 +5,7 @@
 # (it turns off the inline asm that package uses), so this builds against a pinned checkout.
 set -euo pipefail
 cd "$(dirname "$0")"
-VER=0.0.24
+VER=0.0.25
 export PATH="$HOME/.blood/bin:$PATH"
 command -v blood >/dev/null || { echo "Install Blood $VER first: https://blood-lang.org" >&2; exit 1; }
 root=$PWD; src=$root/.build/blood-$VER

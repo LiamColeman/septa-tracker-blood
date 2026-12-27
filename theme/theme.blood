@@ -34,7 +34,7 @@ pub const CELL: f32 = 0.6
 @derive(Copy)
 pub struct Type { pub k: f32, pub own: bool }
 
-const RULER: str = "0000000000000000000000000000000000000000000000000000000000000000"
+pub const RULER: str = "0000000000000000000000000000000000000000000000000000000000000000"
 
 pub fn Type.of<Msg>(mut v: ui.View<Msg>, own: bool) -> Type {
     let t = Type { k: 1.0, own }

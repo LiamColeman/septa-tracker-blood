@@ -49,7 +49,6 @@ priv fn square(mut c: ui.canvas.Ctx, x: f32, y: f32, size: f32, ink: u32) {
 priv fn live_map(mut v: ui.View<Msg>, s: Model, t: theme.Type) {
     title(mut v, s, t, "live map", TRAINS_PATH)
     if s.rail.lines.len() == 0u64 { note(mut v, t, "none", "data/rail.txt is missing, so there's no track to draw."); return }
-    let none: Vec<Train> = []
     let at = s.feed(TRAINS_PATH)
     let count = if at is .Some(i) { s.feeds[i].trains.len() } else { 0u64 }
     let seen: u64 = 0
@@ -174,7 +173,7 @@ priv fn live_map(mut v: ui.View<Msg>, s: Model, t: theme.Type) {
                         if key == s.hot { .Take } else { .Send(.Hot(move key)) }
                     }
                 }
-                .Up { .. } => {
+                .Up => {
                     if !s.dragged && at is .Some(i) { .Send(if tags[i].train { .Train(tags[i].id.clone()) } else { .Board(tags[i].id.clone()) }) }
                     else { .Send(.LetGo) }
                 }

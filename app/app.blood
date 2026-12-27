@@ -320,7 +320,7 @@ priv fn window_loop(mut s: Model, dir: str, asks: std.sync.Channel<Ask>, replies
         }
         if fresh { w.invalidate() }
         let kind = w.step_host_with(s, mut sh, draw)
-        if !(kind is ui.engine.FrameKind.Idle) { let _ = sh.present(mut w, kind, w.wants_frame()) }
+        if !(kind is .Idle) { let _ = sh.present(mut w, kind, w.wants_frame()) }
         let open = {
             let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut ev, 0u64, 32u64)
             sh.poll_inputs_with(16u64, mut into, mut w, mut s, ui.OutlineText {}, draw, on)

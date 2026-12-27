@@ -1,6 +1,6 @@
 namespace septa
 
-const EDGE: ui.Insets = ui.Insets { left: 24.0, right: 24.0, top: 12.0, bottom: 28.0 }
+pub const EDGE: ui.Insets = ui.Insets { left: 24.0, right: 24.0, top: 12.0, bottom: 28.0 }
 
 priv fn gap(mut v: ui.View<Msg>, key: str, h: f32) { v.rect(key, ui.Box.fixed(1.0, h)) }
 

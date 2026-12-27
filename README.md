@@ -36,7 +36,7 @@ You need:
 - Git
 - LLVM, with clang 19 or newer
 - Visual Studio C++ Build Tools, with a Windows SDK
-- [blood-lang](https://blood-lang.org) 0.0.24
+- [blood-lang](https://blood-lang.org) 0.0.25
 
 Then, in PowerShell:
 
@@ -58,7 +58,7 @@ This version builds and runs on an Apple Silicon Mac. You need:
 
 - macOS 15 or newer, on Apple Silicon
 - Xcode Command Line Tools 16.3 or newer
-- [blood-lang](https://blood-lang.org) 0.0.24
+- [blood-lang](https://blood-lang.org) 0.0.25
 
 Then, in a terminal:
 
@@ -84,7 +84,7 @@ If your terminal can't find `blood`, add `~/.blood/bin` to your `PATH`.
 
 ### Linux
 
-Linux hasn't been tested. `./build.sh run` is there if you'd like to try it. You need [blood-lang](https://blood-lang.org) 0.0.24, clang 19 or newer, git, curl, a Vulkan driver, wgpu-native v29, and the development packages for FreeType, HarfBuzz, Fontconfig, Wayland, xkbcommon and XCB.
+Linux hasn't been tested. `./build.sh run` is there if you'd like to try it. You need [blood-lang](https://blood-lang.org) 0.0.25, clang 19 or newer, git, curl, a Vulkan driver, wgpu-native v29, and the development packages for FreeType, HarfBuzz, Fontconfig, Wayland, xkbcommon and XCB.
 
 ## Using it
 

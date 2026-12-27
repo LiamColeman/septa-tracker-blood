@@ -7,7 +7,7 @@
 # Needs git, LLVM (clang 19+ and lld-link), and the Visual Studio C++ Build Tools with a Windows SDK.
 param([switch]$Run, [switch]$Test, [string]$Shots, [string]$Schedule)
 $ErrorActionPreference = 'Stop'
-$ver = '0.0.24'
+$ver = '0.0.25'
 $root = $PSScriptRoot
 $src = Join-Path $root ".build\blood-$ver"
 $utf8 = New-Object System.Text.UTF8Encoding($false)

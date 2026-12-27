@@ -1,8 +1,8 @@
 /// Line timetables: a station down each row, a train down each column.
 namespace septa
 
-const DAYS: [str; 7] = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
-const COLUMN: f32 = 68.0
+pub const DAYS: [str; 7] = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+pub const COLUMN: f32 = 68.0
 
 /// "fri 25", or "today".
 priv fn say_day(day: i64, ahead: i64) -> str {
@@ -10,7 +10,7 @@ priv fn say_day(day: i64, ahead: i64) -> str {
     "${DAYS[weekday(day)]} ${ymd(day) % 100}"
 }
 
-const MONTHS: [str; 12] = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
+pub const MONTHS: [str; 12] = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
 
 /// "feb 20" from 20270220.
 pub fn say_date(date: i64) -> str {

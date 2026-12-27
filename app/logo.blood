@@ -2,7 +2,7 @@
 namespace septa
 
 /// Drawn by `theme.stamp`, which explains the marks.
-const LOGO: [str; 21] = [
+pub const LOGO: [str; 21] = [
     "        +++++        ",
     "      +++   +++      ",
     "    ++         ++    ",
