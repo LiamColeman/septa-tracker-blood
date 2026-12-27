@@ -50,7 +50,7 @@ The first build also downloads blood-lang's source code into `.build`. If blood-
 
 The finished app is `dist\septa.exe`. Keep the `fonts` and `data` folders next to it. Close the app before you build again.
 
-The app was built and tested on Windows with an earlier blood-lang. It hasn't been retested there since the move to 0.0.24.
+This version builds and runs on Windows with blood-lang 0.0.25.
 
 ### macOS
 
