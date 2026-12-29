@@ -7,7 +7,7 @@
 # Needs git, LLVM (clang 19+ and lld-link), and the Visual Studio C++ Build Tools with a Windows SDK.
 param([switch]$Run, [switch]$Test, [string]$Shots, [string]$Schedule)
 $ErrorActionPreference = 'Stop'
-$ver = '0.0.25'
+$ver = '0.0.26'
 $root = $PSScriptRoot
 $src = Join-Path $root ".build\blood-$ver"
 $utf8 = New-Object System.Text.UTF8Encoding($false)
@@ -30,6 +30,8 @@ if (-not (Test-Path $src)) {
 if (-not (Get-Command blood -ErrorAction SilentlyContinue)) {
     throw "Blood isn't installed. Its official installer is now at $src\tools\install\install.ps1. Read it, then run:`n  powershell -ExecutionPolicy Bypass -File `"$src\tools\install\install.ps1`" -Version $ver"
 }
+$have = ("$(blood --version)" -split ' ')[1]
+if ($have -ne $ver) { throw "This needs Blood $ver, but $((Get-Command blood).Source) is $have. Run: blood update" }
 
 [IO.File]::WriteAllText("$src\workspace.blood", 'Workspace { members: ["std", "pkg/verify", "pkg/abi", "pkg/color", "pkg/gpu", "pkg/motion", "pkg/ui", "pkg/ui/tokens", "pkg/ui/authority", "pkg/ui/doc", "pkg/ui/handoff", "pkg/ui/render_plan", "pkg/septa"] }' + "`n", $utf8)
 $pkg = Join-Path $src 'pkg\septa'

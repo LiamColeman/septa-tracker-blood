@@ -5,9 +5,11 @@
 # (it turns off the inline asm that package uses), so this builds against a pinned checkout.
 set -euo pipefail
 cd "$(dirname "$0")"
-VER=0.0.25
-export PATH="$HOME/.blood/bin:$PATH"
+VER=0.0.26
+export PATH="$PATH:$HOME/.blood/bin"
 command -v blood >/dev/null || { echo "Install Blood $VER first: https://blood-lang.org" >&2; exit 1; }
+have=$(blood --version | awk '{ print $2 }')
+[ "$have" = "$VER" ] || { echo "This needs Blood $VER, but $(command -v blood) is $have. Run: blood update" >&2; exit 1; }
 root=$PWD; src=$root/.build/blood-$VER
 [ -d "$src" ] || git clone -q --depth 1 --branch "v$VER" -c advice.detachedHead=false https://github.com/anomalyco/blood "$src"
 printf 'Workspace { members: ["std", "pkg/verify", "pkg/abi", "pkg/color", "pkg/gpu", "pkg/motion", "pkg/ui", "pkg/ui/tokens", "pkg/ui/authority", "pkg/ui/doc", "pkg/ui/handoff", "pkg/ui/render_plan", "pkg/septa"] }\n' > "$src/workspace.blood"
